@@ -14,6 +14,10 @@ public class Curso {
         this.nome = Objects.requireNonNull(nome, "nome");
     }
 
+    public void atualizar(String nome) {
+        this.nome = Objects.requireNonNull(nome, "nome");
+    }
+
     public Long getId() {
         return id;
     }

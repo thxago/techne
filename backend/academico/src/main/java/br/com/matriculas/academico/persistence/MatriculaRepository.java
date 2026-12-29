@@ -13,6 +13,10 @@ public interface MatriculaRepository extends JpaRepository<Matricula, Long> {
 
     List<Matricula> findAllByTurmaId(Long turmaId);
 
+    boolean existsByAlunoId(Long alunoId);
+
+    boolean existsByTurmaId(Long turmaId);
+
     @Query("""
             select count(m)
             from Matricula m

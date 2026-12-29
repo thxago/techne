@@ -14,13 +14,24 @@ public class Turma {
     }
 
     public Turma(String codigo, Disciplina disciplina, int capacidade, StatusTurma status) {
+        definirDados(codigo, disciplina, capacidade, status);
+    }
+
+    public void atualizar(String codigo, Disciplina disciplina, int capacidade, StatusTurma status) {
+        definirDados(codigo, disciplina, capacidade, status);
+    }
+
+    private void definirDados(String codigo, Disciplina disciplina, int capacidade, StatusTurma status) {
         if (capacidade <= 0) {
             throw new IllegalArgumentException("A capacidade deve ser positiva");
         }
-        this.codigo = Objects.requireNonNull(codigo, "codigo");
-        this.disciplina = Objects.requireNonNull(disciplina, "disciplina");
+        Objects.requireNonNull(codigo, "codigo");
+        Objects.requireNonNull(disciplina, "disciplina");
+        Objects.requireNonNull(status, "status");
+        this.codigo = codigo;
+        this.disciplina = disciplina;
         this.capacidade = capacidade;
-        this.status = Objects.requireNonNull(status, "status");
+        this.status = status;
     }
 
     public Long getId() {

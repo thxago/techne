@@ -6,6 +6,14 @@ spring:
   flyway:
     default-schema: academico
     locations: classpath:db/migration/academico
+  jackson:
+    deserialization:
+      accept-float-as-int: false
+    datatype:
+      enum:
+        fail-on-numbers-for-enums: true
+    mapper:
+      allow-coercion-of-scalars: false
   jpa:
     hibernate:
       ddl-auto: validate
@@ -15,6 +23,13 @@ spring:
   rabbitmq:
     host: localhost
     port: 5672
+
+springdoc:
+  api-docs:
+    enabled: true
+  swagger-ui:
+    enabled: true
+  override-with-generic-response: false
 
 server:
   port: 8080

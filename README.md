@@ -1,6 +1,6 @@
 # Sistema acadêmico de matrículas
 
-Sistema modular em Java 21 e Spring Boot 4.2.1, com frontend Angular 22.3 e persistência no PostgreSQL. A API de cadastros, as regras transacionais de matrícula e a mensageria entram nas próximas tarefas. O RabbitMQ ainda não é necessário para iniciar a aplicação.
+Sistema modular em Java 21 e Spring Boot 4.2.1, com API REST de cadastros, frontend Angular 22.3 e persistência no PostgreSQL. O ciclo de matrícula e a mensageria entram nas próximas tarefas. O RabbitMQ ainda não é necessário para iniciar a aplicação.
 
 ## Executar e testar
 
@@ -13,7 +13,7 @@ cd backend
 ./mvnw verify
 ```
 
-Os testes iniciam um PostgreSQL 17.12 isolado via Testcontainers, sem exigir um banco ou credenciais locais. Eles verificam as migrations, o mapeamento JPA, as restrições de integridade, a contagem de matrículas confirmadas, o bloqueio da turma e o endpoint de saúde.
+Os testes iniciam um PostgreSQL 17.12 isolado via Testcontainers, sem exigir um banco ou credenciais locais. Eles verificam as migrations, as restrições de integridade, o bloqueio da turma, a API de cadastros por HTTP, o Swagger e o endpoint de saúde.
 
 Para executar o JAR, use um banco PostgreSQL existente ou inicie um para desenvolvimento. Exemplo em Bash, dentro de `backend/`:
 
@@ -60,11 +60,19 @@ O backend usa o binding nativo do Spring Boot para sobrescrever `backend/app/src
 
 Forneça as credenciais pelo ambiente de execução, sem gravá-las no repositório. Para alterar a porta do frontend em desenvolvimento, use `npm start -- --port 4300`.
 
+## API de cadastros
+
+Com o backend em execução, acesse o [Swagger UI](http://localhost:8080/swagger-ui.html) ou a [especificação OpenAPI](http://localhost:8080/v3/api-docs). As coleções `/api/v1/alunos`, `/api/v1/cursos`, `/api/v1/disciplinas` e `/api/v1/turmas` aceitam `GET` (lista) e `POST` (`201`, corpo JSON e cabeçalho `Location`). Nos endereços `/{id}`, `GET` e `PUT` retornam `200`, e `DELETE` retorna `204`.
+
+Disciplinas recebem `cursoId`; turmas recebem `disciplinaId`, `codigo`, `capacidade` e `status` (`ABERTA` ou `FECHADA`). Use `PUT` com todos os campos para fechar ou reabrir uma turma. A edição não altera o estado das matrículas e não permite reduzir a capacidade abaixo da quantidade confirmada.
+
+Os erros usam `application/problem+json`. O código `ENTRADA_INVALIDA` (`400`) inclui `fieldErrors` com `field` e `message`. Um cadastro ou vínculo inexistente retorna `RECURSO_NAO_ENCONTRADO` (`404`). `CONFLITO_INTEGRIDADE` e `CAPACIDADE_INSUFICIENTE` retornam `409` sem aplicar a mudança.
+
 ## Persistência acadêmica
 
 O módulo `academico` é dono do esquema e das migrations em `db/migration/academico`. O Flyway cria o esquema e mantém o histórico nele; a conexão precisa de permissão para criá-lo na primeira inicialização. O Hibernate apenas valida o esquema. O mapeamento XML mantém as classes de domínio independentes de JPA. A auditoria terá esquema, migrations e histórico próprios, sem chaves estrangeiras entre contextos.
 
-O PostgreSQL impede a exclusão de registros referenciados e rejeita um segundo vínculo para o mesmo aluno e turma, inclusive após cancelamento. A restrição única indexa as consultas por aluno; o índice `(turma_id, status)` cobre buscas por turma e a contagem de `CONFIRMADA`. `TurmaRepository.findByIdForUpdate` exige uma transação ativa. Os casos de uso deverão adquirir esse bloqueio antes de contar as confirmações e alterar a turma ou a matrícula.
+O PostgreSQL impede a exclusão de registros referenciados e rejeita um segundo vínculo para o mesmo aluno e turma, inclusive após cancelamento. A restrição única indexa as consultas por aluno; o índice `(turma_id, status)` cobre buscas por turma e a contagem de `CONFIRMADA`. A edição e a exclusão da turma usam `TurmaRepository.findByIdForUpdate` em uma transação `READ COMMITTED`. As escritas de matrícula deverão adquirir o mesmo bloqueio antes de validar o estado da turma e contar as confirmações.
 
 ## Fronteiras da arquitetura
 

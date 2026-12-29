@@ -12,8 +12,18 @@ public class Disciplina {
     }
 
     public Disciplina(String nome, Curso curso) {
-        this.nome = Objects.requireNonNull(nome, "nome");
-        this.curso = Objects.requireNonNull(curso, "curso");
+        definirDados(nome, curso);
+    }
+
+    public void atualizar(String nome, Curso curso) {
+        definirDados(nome, curso);
+    }
+
+    private void definirDados(String nome, Curso curso) {
+        Objects.requireNonNull(nome, "nome");
+        Objects.requireNonNull(curso, "curso");
+        this.nome = nome;
+        this.curso = curso;
     }
 
     public Long getId() {

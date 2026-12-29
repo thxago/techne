@@ -12,8 +12,18 @@ public class Aluno {
     }
 
     public Aluno(String nome, String email) {
-        this.nome = Objects.requireNonNull(nome, "nome");
-        this.email = Objects.requireNonNull(email, "email");
+        definirDados(nome, email);
+    }
+
+    public void atualizar(String nome, String email) {
+        definirDados(nome, email);
+    }
+
+    private void definirDados(String nome, String email) {
+        Objects.requireNonNull(nome, "nome");
+        Objects.requireNonNull(email, "email");
+        this.nome = nome;
+        this.email = email;
     }
 
     public Long getId() {

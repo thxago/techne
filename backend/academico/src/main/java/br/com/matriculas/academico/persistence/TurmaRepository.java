@@ -13,6 +13,8 @@ import java.util.Optional;
 
 public interface TurmaRepository extends JpaRepository<Turma, Long> {
 
+    boolean existsByDisciplinaId(Long disciplinaId);
+
     @Transactional(propagation = Propagation.MANDATORY)
     @Lock(LockModeType.PESSIMISTIC_WRITE)
     @Query("select t from Turma t where t.id = :id")

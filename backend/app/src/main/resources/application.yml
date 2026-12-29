@@ -3,6 +3,15 @@ spring:
     name: matriculas
   datasource:
     url: jdbc:postgresql://localhost:5432/matriculas
+  flyway:
+    default-schema: academico
+    locations: classpath:db/migration/academico
+  jpa:
+    hibernate:
+      ddl-auto: validate
+    mapping-resources:
+      - META-INF/academico-orm.xml
+    open-in-view: false
   rabbitmq:
     host: localhost
     port: 5672

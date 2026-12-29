@@ -1,20 +1,40 @@
 # Sistema acadêmico de matrículas
 
-Fundação do sistema: backend modular em Java 21 e Spring Boot 4.2.1, e frontend Angular 22.3 com TypeScript. A aplicação inicia sem PostgreSQL ou RabbitMQ nesta etapa; a persistência, as regras acadêmicas e o consumo de eventos entram nas próximas tarefas.
+Sistema modular em Java 21 e Spring Boot 4.2.1, com frontend Angular 22.3 e persistência no PostgreSQL. A API de cadastros, as regras transacionais de matrícula e a mensageria entram nas próximas tarefas. O RabbitMQ ainda não é necessário para iniciar a aplicação.
 
 ## Executar e testar
 
 Use JDK 21 (configure `JAVA_HOME`), Node.js 22.24.0 (`frontend/.nvmrc`) e npm 11.21.3 (`frontend/package.json`). O Maven Wrapper baixa o Maven 3.9.16; não é necessário instalar o Maven separadamente.
 
-Em um terminal, na raiz do projeto:
+Na raiz do projeto, com o Docker em execução:
 
 ```sh
 cd backend
 ./mvnw verify
+```
+
+Os testes iniciam um PostgreSQL 17.12 isolado via Testcontainers, sem exigir um banco ou credenciais locais. Eles verificam as migrations, o mapeamento JPA, as restrições de integridade, a contagem de matrículas confirmadas, o bloqueio da turma e o endpoint de saúde.
+
+Para executar o JAR, use um banco PostgreSQL existente ou inicie um para desenvolvimento. Exemplo em Bash, dentro de `backend/`:
+
+```bash
+export SPRING_DATASOURCE_USERNAME=matriculas
+read -rsp 'Senha do PostgreSQL de desenvolvimento: ' SPRING_DATASOURCE_PASSWORD
+printf '\n'
+export SPRING_DATASOURCE_PASSWORD
+POSTGRES_PASSWORD="$SPRING_DATASOURCE_PASSWORD" docker run -d --rm \
+  --name matriculas-postgres -p 127.0.0.1:5432:5432 \
+  -e POSTGRES_DB=matriculas -e POSTGRES_USER=matriculas -e POSTGRES_PASSWORD \
+  -v matriculas-pgdata:/var/lib/postgresql/data postgres:17.12
+```
+
+Quando `docker exec matriculas-postgres pg_isready -h 127.0.0.1 -d matriculas` indicar que o PostgreSQL aceita conexões, inicie a aplicação:
+
+```sh
 java -jar app/target/matriculas.jar
 ```
 
-O teste do backend sobe a aplicação, verifica a composição dos contextos e consulta o endpoint de saúde. Com o JAR em execução, acesse <http://localhost:8080/actuator/health>.
+Com o JAR em execução, acesse <http://localhost:8080/actuator/health>. Para encerrar o banco de desenvolvimento, use `docker stop matriculas-postgres`; o volume conserva os dados.
 
 Em outro terminal, na raiz:
 
@@ -35,10 +55,16 @@ O backend usa o binding nativo do Spring Boot para sobrescrever `backend/app/src
 | Variáveis | Uso |
 | --- | --- |
 | `SERVER_PORT` | Porta HTTP do backend, padrão `8080`. |
-| `SPRING_DATASOURCE_URL`, `SPRING_DATASOURCE_USERNAME`, `SPRING_DATASOURCE_PASSWORD` | Conexão do PostgreSQL, a ser habilitada na persistência. Apenas a URL local tem valor no YAML. |
+| `SPRING_DATASOURCE_URL`, `SPRING_DATASOURCE_USERNAME`, `SPRING_DATASOURCE_PASSWORD` | Conexão do PostgreSQL. A URL padrão é `jdbc:postgresql://localhost:5432/matriculas`; forneça usuário e senha no ambiente. |
 | `SPRING_RABBITMQ_HOST`, `SPRING_RABBITMQ_PORT`, `SPRING_RABBITMQ_USERNAME`, `SPRING_RABBITMQ_PASSWORD` | Conexão do RabbitMQ, a ser habilitada na mensageria. O YAML só define host e porta locais. |
 
 Forneça as credenciais pelo ambiente de execução, sem gravá-las no repositório. Para alterar a porta do frontend em desenvolvimento, use `npm start -- --port 4300`.
+
+## Persistência acadêmica
+
+O módulo `academico` é dono do esquema e das migrations em `db/migration/academico`. O Flyway cria o esquema e mantém o histórico nele; a conexão precisa de permissão para criá-lo na primeira inicialização. O Hibernate apenas valida o esquema. O mapeamento XML mantém as classes de domínio independentes de JPA. A auditoria terá esquema, migrations e histórico próprios, sem chaves estrangeiras entre contextos.
+
+O PostgreSQL impede a exclusão de registros referenciados e rejeita um segundo vínculo para o mesmo aluno e turma, inclusive após cancelamento. A restrição única indexa as consultas por aluno; o índice `(turma_id, status)` cobre buscas por turma e a contagem de `CONFIRMADA`. `TurmaRepository.findByIdForUpdate` exige uma transação ativa. Os casos de uso deverão adquirir esse bloqueio antes de contar as confirmações e alterar a turma ou a matrícula.
 
 ## Fronteiras da arquitetura
 

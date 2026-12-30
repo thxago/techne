@@ -2,7 +2,47 @@
 
 Sistema modular em Java 21 e Spring Boot 4.2.1, com API REST de cadastros e matrículas, frontend Angular 22.3, persistência no PostgreSQL e auditoria assíncrona via RabbitMQ.
 
-## Executar e testar
+## Executar com Docker Compose
+
+Use Docker com BuildKit e Docker Compose 2.20 ou superior (`docker compose version`). Não é necessário instalar Java, Node.js ou Maven no host. Na raiz do clone:
+
+```sh
+cp .env.example .env
+docker compose config --quiet
+docker compose up --build -d --wait
+```
+
+O `.env.example` contém apenas valores para desenvolvimento. Ajuste `.env` antes da primeira inicialização, se necessário, e não o versione. Os builds usam o Maven Wrapper e o `package-lock.json`; as imagens-base são fixadas por versão e digest.
+
+| Acesso local | URL padrão |
+| --- | --- |
+| Frontend | <http://localhost:4200> |
+| API pelo proxy do frontend | <http://localhost:4200/api/v1/alunos> |
+| API direta | <http://localhost:8080/api/v1/alunos> |
+| Swagger UI e OpenAPI | <http://localhost:8080/swagger-ui.html> e <http://localhost:8080/v3/api-docs> |
+| Prontidão, liveness e diagnóstico | <http://localhost:8080/actuator/health/readiness>, <http://localhost:8080/actuator/health/liveness> e <http://localhost:8080/actuator/health> |
+
+Apenas frontend e backend publicam portas, ambas em `127.0.0.1`. Se `4200` ou `8080` estiver em uso, altere `FRONTEND_PORT` ou `BACKEND_PORT` em `.env`. PostgreSQL e RabbitMQ ficam na rede interna; não é preciso criar usuários, schemas ou filas manualmente. O Flyway aplica as migrations de `academico` e `auditoria` ao iniciar o backend, e este declara a topologia do RabbitMQ.
+
+O backend aguarda o PostgreSQL saudável; o frontend aguarda a prontidão do backend. O Compose também verifica o RabbitMQ, mas ele não faz parte da prontidão da API: se cair com a aplicação em execução, a outbox continua recebendo eventos. `up --wait` valida a saúde do stack completo.
+
+Para consultar o estado do stack ou acompanhar os logs da API:
+
+```sh
+docker compose ps
+docker compose logs -f backend
+```
+
+Para conferir a auditoria e as filas sem publicar portas do PostgreSQL ou do RabbitMQ:
+
+```sh
+docker compose exec -T postgres sh -c 'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -c "SELECT event_id, event_type, status FROM auditoria.eventos_matricula ORDER BY ocorrido_em DESC LIMIT 10"'
+docker compose exec -T rabbitmq gosu rabbitmq rabbitmqctl list_queues name messages_ready messages_unacknowledged
+```
+
+Encerre com `docker compose down`, sem `-v`, para preservar os volumes `postgres-data` e `rabbitmq-data`. Suba novamente com `docker compose up -d --wait` no mesmo projeto Compose. Esses volumes são separados dos do modo manual abaixo. As credenciais de inicialização não são reaplicadas a volumes existentes.
+
+## Desenvolvimento e testes sem os containers de aplicação
 
 Use JDK 21 (configure `JAVA_HOME`), Node.js 22.24.0 (`frontend/.nvmrc`) e npm 11.21.3 (`frontend/package.json`). O Maven Wrapper baixa o Maven 3.9.16; não é necessário instalar o Maven separadamente.
 
@@ -42,8 +82,8 @@ RABBITMQ_DEFAULT_PASS="$SPRING_RABBITMQ_PASSWORD" docker run -d --rm \
 Confirme que os serviços aceitam conexões e inicie a aplicação:
 
 ```sh
-docker exec matriculas-postgres pg_isready -h 127.0.0.1 -d matriculas
-docker exec matriculas-rabbitmq rabbitmq-diagnostics -q check_port_connectivity
+docker exec matriculas-postgres pg_isready -h 127.0.0.1 -U matriculas -d matriculas
+docker exec matriculas-rabbitmq gosu rabbitmq rabbitmq-diagnostics -q check_port_connectivity
 java -jar app/target/matriculas.jar
 ```
 

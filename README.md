@@ -1,6 +1,22 @@
 # Sistema acadêmico de matrículas
 
-Sistema modular em Java 21 e Spring Boot 4.2.1, com API REST de cadastros e matrículas, frontend Angular 22.3, persistência no PostgreSQL e auditoria assíncrona via RabbitMQ.
+Cadastre alunos, cursos, disciplinas e turmas, confirme ou cancele matrículas e consulte seus estados por aluno ou turma. O PostgreSQL protege a disputa por vagas, e o RabbitMQ entrega as mudanças a um histórico de auditoria assíncrono. API e auditoria compartilham um processo Spring Boot para simplificar a operação, mas mantêm regras, tabelas e migrations separadas.
+
+[Executar com Docker Compose](#executar-com-docker-compose) · [Testes automatizados](#testes-automatizados) · [Demonstração](#roteiro-de-validação-ponta-a-ponta) · [Arquitetura](docs/arquitetura.md)
+
+## Tecnologias e organização
+
+| Área | Tecnologias |
+| --- | --- |
+| API | Java 21, Spring Boot 4.2.1, Maven Wrapper, Spring Data JPA/Hibernate e springdoc OpenAPI. |
+| Dados e eventos | PostgreSQL 17.12, Flyway e RabbitMQ 4.3.8. |
+| Interface e execução | Angular 22.3, TypeScript 6, Nginx e Docker Compose. |
+| Validação e operação | JUnit, Testcontainers, Vitest, Spring Boot Actuator e Micrometer. |
+
+- [`backend/academico`](backend/academico): API, regras de cadastros e matrículas, persistência e publicação pela outbox.
+- [`backend/auditoria`](backend/auditoria): consumo dos eventos e histórico, sem consultar os cadastros.
+- [`backend/app`](backend/app): ponto de entrada, composição dos módulos, observabilidade e testes de integração.
+- [`frontend`](frontend): telas Angular e configurações do proxy; [`compose.yaml`](compose.yaml) integra os quatro serviços.
 
 ## Executar com Docker Compose
 
@@ -12,7 +28,7 @@ docker compose config --quiet
 docker compose up --build -d --wait
 ```
 
-O `.env.example` contém apenas valores para desenvolvimento. Ajuste `.env` antes da primeira inicialização, se necessário, e não o versione. Os builds usam o Maven Wrapper e o `package-lock.json`; as imagens-base são fixadas por versão e digest.
+O [`.env.example`](.env.example) contém apenas valores para desenvolvimento. Ajuste em `.env` as credenciais de `POSTGRES_*` e `RABBITMQ_*` antes da primeira inicialização, se necessário, e não versione esse arquivo. Os builds usam o Maven Wrapper e o `package-lock.json`; as imagens-base são fixadas por versão e digest.
 
 | Acesso local | URL padrão |
 | --- | --- |
@@ -36,26 +52,30 @@ docker compose logs -f backend
 Para conferir a auditoria e as filas sem publicar portas do PostgreSQL ou do RabbitMQ:
 
 ```sh
-docker compose exec -T postgres sh -c 'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -c "SELECT event_id, event_type, status FROM auditoria.eventos_matricula ORDER BY ocorrido_em DESC LIMIT 10"'
+docker compose exec -T postgres sh -c 'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -c "SELECT matricula_id, event_id, event_type, status, correlation_id FROM auditoria.eventos_matricula ORDER BY ocorrido_em DESC LIMIT 10"'
 docker compose exec -T rabbitmq gosu rabbitmq rabbitmqctl list_queues name messages_ready messages_unacknowledged
 ```
 
 Encerre com `docker compose down`, sem `-v`, para preservar os volumes `postgres-data` e `rabbitmq-data`. Suba novamente com `docker compose up -d --wait` no mesmo projeto Compose. Esses volumes são separados dos do modo manual abaixo. As credenciais de inicialização não são reaplicadas a volumes existentes.
 
-## Desenvolvimento e testes sem os containers de aplicação
+## Testes automatizados
 
 Use JDK 21 (configure `JAVA_HOME`), Node.js 22.24.0 (`frontend/.nvmrc`) e npm 11.21.3 (`frontend/package.json`). O Maven Wrapper baixa o Maven 3.9.16; não é necessário instalar o Maven separadamente.
 
 Na raiz do projeto, com o Docker em execução:
 
 ```sh
-cd backend
-./mvnw verify
+(cd backend && ./mvnw verify)
+(cd frontend && npm ci && npm run build && npm test && npm run format:check)
 ```
 
 O `verify` roda os testes unitários e os de integração. O Testcontainers inicia PostgreSQL 17.12 e RabbitMQ 4.3.8 isolados, sem depender de serviços ou credenciais locais. Os testes verificam as migrations dos dois contextos, as APIs e a concorrência com requisições independentes que disputam um bloqueio real do PostgreSQL. Conferem também o estado final das matrículas e a unicidade do evento de confirmação na outbox. A suíte de mensageria cobre rollback, indisponibilidade e recuperação do broker, reentrega, retries e reprocessamento da DLQ.
 
-Para executar o JAR, use um PostgreSQL e um RabbitMQ existentes ou inicie os dois para desenvolvimento. Exemplo em Bash, dentro de `backend/`:
+O build do frontend gera `frontend/dist/frontend/browser/`. O `npm test` roda sem modo de observação e cobre navegação, validação de formulários, estados de matrícula e conflitos da API.
+
+## Desenvolvimento sem os containers de aplicação
+
+Use os mesmos pré-requisitos dos testes. O `./mvnw verify` gera `backend/app/target/matriculas.jar`. Para executá-lo, use PostgreSQL e RabbitMQ existentes ou inicie os dois para desenvolvimento. Encerre o Compose completo antes de usar as mesmas portas HTTP neste modo. Exemplo em Bash, dentro de `backend/`:
 
 ```bash
 export SPRING_DATASOURCE_USERNAME=matriculas
@@ -79,7 +99,7 @@ RABBITMQ_DEFAULT_PASS="$SPRING_RABBITMQ_PASSWORD" docker run -d --rm \
   -v matriculas-rabbitdata:/var/lib/rabbitmq rabbitmq:4.3.8-management
 ```
 
-Confirme que os serviços aceitam conexões e inicie a aplicação:
+Execute os dois comandos de diagnóstico até que ambos retornem sucesso. Depois execute o JAR:
 
 ```sh
 docker exec matriculas-postgres pg_isready -h 127.0.0.1 -U matriculas -d matriculas
@@ -87,20 +107,16 @@ docker exec matriculas-rabbitmq gosu rabbitmq rabbitmq-diagnostics -q check_port
 java -jar app/target/matriculas.jar
 ```
 
-Com o JAR em execução, confira a prontidão em <http://localhost:8080/actuator/health/readiness>. O painel local do RabbitMQ fica em <http://localhost:15672>. Para encerrar os serviços de desenvolvimento, use `docker stop matriculas-rabbitmq matriculas-postgres`; os volumes conservam os dados.
+Com o JAR em execução, confira a prontidão em <http://localhost:8080/actuator/health/readiness>. No painel <http://localhost:15672>, use o usuário e a senha de desenvolvimento definidos para o RabbitMQ.
 
-Em outro terminal, na raiz:
+Em outro terminal, na raiz (execute `npm ci` se ainda não instalou as dependências):
 
 ```sh
 cd frontend
-npm ci
-npm run build
-npm test
-npm run format:check
 npm start
 ```
 
-O build gera `frontend/dist/frontend/browser/`. Os testes são não interativos e cobrem navegação, validação de formulários, estados de matrícula e conflitos da API. Com o backend na porta `8080`, acesse <http://localhost:4200>: o Angular encaminha `/api/v1` para o backend pelo `frontend/proxy.conf.json`.
+Com o backend na porta `8080`, acesse <http://localhost:4200>: o Angular encaminha `/api/v1` pelo `frontend/proxy.conf.json`. Para encerrar, pare o frontend e o JAR e execute `docker stop matriculas-rabbitmq matriculas-postgres`; os volumes conservam os dados. Ao reutilizá-los, use as credenciais com as quais foram inicializados.
 
 ## Configuração por ambiente
 
@@ -134,9 +150,9 @@ Os erros usam `application/problem+json` e incluem `correlationId`. O código `E
 
 | Rota (prefixo `/api/v1`) | Resultado |
 | --- | --- |
-| `POST /matriculas` com `alunoId` e `turmaId` | `201` com `Location` e matrícula `PENDENTE`, sem reservar vaga. |
+| `POST /matriculas` com `alunoId` e `turmaId` | Em turma aberta, `201` com `Location` e matrícula `PENDENTE`, sem reservar vaga. |
 | `GET /matriculas/{id}` | `200` com `id`, `alunoId`, `turmaId` e `status`. |
-| `POST /matriculas/{id}/confirmacao` | `200` com estado `CONFIRMADA`. A turma precisa estar aberta e ter vaga. |
+| `POST /matriculas/{id}/confirmacao` | `200` com estado `CONFIRMADA`. Para sair de `PENDENTE`, a turma precisa estar aberta e ter vaga. |
 | `POST /matriculas/{id}/cancelamento` | `200` com estado `CANCELADA`, inclusive se a turma estiver fechada. |
 | `GET /alunos/{id}/matriculas` e `GET /turmas/{id}/matriculas` | `200` com todos os estados, inclusive lista vazia, ou `404` se o cadastro pai não existir. |
 
@@ -144,11 +160,13 @@ Só matrículas `CONFIRMADA` ocupam vaga; cancelar uma pendente não libera vaga
 
 ## Persistência acadêmica
 
-O módulo `academico` é dono do esquema e das migrations em `db/migration/academico`. O módulo `auditoria` mantém suas migrations em `db/migration/auditoria`. O Flyway cria os dois esquemas e mantém um histórico de migração em cada um; a conexão precisa de permissão para criá-los na primeira inicialização. Não há chaves estrangeiras entre contextos. O Hibernate apenas valida o esquema acadêmico. O mapeamento XML mantém as classes de domínio independentes de JPA.
+`matriculas` é o banco de dados padrão, não um esquema. O módulo `academico` é dono do esquema e das migrations em `db/migration/academico`. O módulo `auditoria` mantém suas migrations em `db/migration/auditoria`. O Flyway cria os dois esquemas e mantém um histórico de migração em cada um; a mesma conexão atende aos dois e precisa de permissão para criá-los na primeira inicialização. Não há chaves estrangeiras entre contextos. O Hibernate apenas valida o esquema acadêmico. O mapeamento XML mantém as classes de domínio independentes de JPA.
 
 O PostgreSQL impede a exclusão de registros referenciados e rejeita um segundo vínculo para o mesmo aluno e turma, inclusive após cancelamento. A restrição única indexa as consultas por aluno; o índice `(turma_id, status)` cobre buscas por turma e a contagem de `CONFIRMADA`.
 
 As escritas de matrícula e as alterações da turma usam `TurmaRepository.findByIdForUpdate` na mesma linha de turma, em transações `READ COMMITTED`. Para confirmar ou cancelar, o serviço consulta apenas o ID da turma antes de bloqueá-la e só depois carrega a matrícula. Assim, quem espera o bloqueio enxerga o estado confirmado pela transação anterior antes de decidir. Vagas ocupadas são contadas no banco, sem contador separado. Somente a criação e mudanças efetivas de estado registram eventos na mesma transação da matrícula.
+
+Duas matrículas diferentes disputando a última vaga resultam em `200` e `409 SEM_VAGAS`; quem perde permanece pendente. Duas confirmações simultâneas da mesma matrícula retornam o mesmo estado confirmado, mas gravam um só evento de confirmação. A unicidade do par aluno/turma não protege a capacidade: para isso, as operações que disputam vagas precisam usar o mesmo bloqueio.
 
 ## Eventos e auditoria
 
@@ -195,7 +213,19 @@ SET proxima_tentativa_em = clock_timestamp()
 WHERE event_id = '3ed94355-ffc5-42ed-9273-906b15007710' AND enviado_em IS NULL;
 ```
 
-**Consumo.** O consumidor faz até três tentativas para falhas transitórias, com esperas de 200 e 400 ms. Mensagens inválidas ou com tentativas esgotadas são rejeitadas sem requeue e seguem pela exchange `auditoria.falhas`, chave `matricula.falha.v1`, para `auditoria.matriculas.dlq`. No painel, inspecione a DLQ com requeue habilitado para não remover a mensagem. Confira o `x-death` (origem, rota e motivo). Isole mensagens fora do contrato v1 em vez de reenviá-las.
+**Consumo.** O consumidor faz até três tentativas para falhas transitórias, com esperas de 200 e 400 ms. Mensagens inválidas ou com tentativas esgotadas são rejeitadas sem requeue e seguem pela exchange `auditoria.falhas`, chave `matricula.falha.v1`, para `auditoria.matriculas.dlq`. Confira o `x-death` (origem, rota e motivo) no painel do RabbitMQ com requeue habilitado. No Compose, consulte a API de gerenciamento de dentro do backend, usando as credenciais do ambiente do container e sem publicar a porta:
+
+```sh
+docker compose exec -T backend sh -c '
+  curl -fsS -u "$SPRING_RABBITMQ_USERNAME:$SPRING_RABBITMQ_PASSWORD" \
+    -H "Content-Type: application/json" --data-binary @- \
+    http://rabbitmq:15672/api/queues/%2F/auditoria.matriculas.dlq/get
+' <<'JSON'
+{"count":1,"ackmode":"ack_requeue_true","encoding":"auto"}
+JSON
+```
+
+Esse comando devolve a entrega à fila; `[]` indica que não havia uma mensagem pronta para leitura. Não reenvie mensagens fora do contrato v1.
 
 Para reprocessar um evento válido após corrigir a causa, use um cliente AMQP:
 
@@ -278,12 +308,10 @@ O diagnóstico deve retornar `503` com `rabbit` indisponível e `db` saudável; 
 
 Religue com `docker compose start rabbitmq`. Confira a volta do diagnóstico para `200` e acompanhe a publicação e o consumo do mesmo `eventId`. A contagem de pendentes deve voltar ao valor anterior e a auditoria deve conter o evento uma única vez, sem reenviar a requisição. Os endpoints de métricas estão na seção de [observabilidade](#observabilidade-e-operação).
 
-## Fronteiras da arquitetura
+## Uso de IA
 
-Escolhi um **monólito modular** para ter um único processo Spring Boot para operar sem abrir mão de fronteiras verificáveis no build.
+O GitHub Copilot CLI ajudou a decompor o enunciado em tarefas, implementar backend, frontend e Compose, ampliar os testes e organizar a documentação. A revisão humana registrada incluiu os diagnósticos do IntelliJ e do Mend, a configuração do ambiente Angular e os logs de inicialização do Flyway. A decisão de validar localmente, sem CI, foi do responsável pelo projeto.
 
-- `backend/academico`: dono dos cadastros, matrículas e vagas. `controller` e `dto` formam a borda HTTP; `application` coordena casos de uso e transações; `domain` contém as regras; `persistence` implementa o acesso a dados.
-- `backend/auditoria`: dono do histórico alimentado por eventos. Não conhece serviços ou tabelas acadêmicas; o contexto acadêmico também não conhece serviços ou tabelas de auditoria.
-- `backend/app`: ponto de entrada. Importa explicitamente a configuração Spring de cada contexto, sem implementar regras de negócio.
+As sugestões sobre concorrência e mensageria foram verificadas com PostgreSQL e RabbitMQ reais, incluindo requisições sincronizadas, rollback, reentrega e recuperação após queda do broker. O build e os testes do Angular, junto com a navegação no Chrome pelo Compose, verificaram a interface. Os `@for` foram mantidos apesar do diagnóstico de iterador do IntelliJ: a checagem estrita e o build de produção não reproduziram o erro.
 
-O Maven Enforcer proíbe dependências diretas e transitivas entre os dois módulos de negócio. A comunicação entre contextos ocorre exclusivamente por eventos versionados no RabbitMQ; compartilhar um processo não autoriza chamadas ou acesso aos dados do outro contexto.
+Os trechos mais críticos são a ordem **bloquear a turma → reler a matrícula → contar vagas**, a gravação da outbox na mesma transação e a confirmação da entrega somente após persistir a auditoria de forma idempotente. O [guia de arquitetura](docs/arquitetura.md) liga essas decisões ao código e aos testes.

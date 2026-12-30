@@ -64,7 +64,7 @@ class AcademicoPersistenceTest {
         var turma = cadastrarTurma();
         var fechada = turmas.save(new Turma("MAT-02", turma.getDisciplina(), 2, StatusTurma.FECHADA));
         var ana = cadastrarAluno("Ana");
-        var pendenteId = matriculas.saveAndFlush(new Matricula(ana, turma)).getId();
+        var pendenteId = matriculas.saveAndFlush(Matricula.criar(ana, turma, false)).getId();
         inserirMatricula(cadastrarAluno("Bia"), turma, "CONFIRMADA");
         inserirMatricula(cadastrarAluno("Caio"), turma, "CANCELADA");
         inserirMatricula(ana, fechada, "CONFIRMADA");
@@ -79,10 +79,10 @@ class AcademicoPersistenceTest {
         assertThat(pendente.getTurma().getDisciplina().getNome()).isEqualTo("Matematica");
         assertThat(pendente.getTurma().getDisciplina().getCurso().getNome()).isEqualTo("Engenharia");
         assertThat(turmas.findById(fechada.getId()).orElseThrow().getStatus()).isEqualTo(StatusTurma.FECHADA);
-        assertThat(matriculas.findAllByAlunoId(ana.getId()))
+        assertThat(matriculas.findAllByAlunoIdOrderByIdAsc(ana.getId()))
                 .extracting(Matricula::getStatus)
                 .containsExactlyInAnyOrder(StatusMatricula.PENDENTE, StatusMatricula.CONFIRMADA);
-        assertThat(matriculas.findAllByTurmaId(turma.getId()))
+        assertThat(matriculas.findAllByTurmaIdOrderByIdAsc(turma.getId()))
                 .extracting(Matricula::getStatus)
                 .containsExactlyInAnyOrder(
                         StatusMatricula.PENDENTE, StatusMatricula.CONFIRMADA, StatusMatricula.CANCELADA);

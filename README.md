@@ -1,6 +1,6 @@
 # Sistema acadêmico de matrículas
 
-Sistema modular em Java 21 e Spring Boot 4.2.1, com API REST de cadastros, frontend Angular 22.3 e persistência no PostgreSQL. O ciclo de matrícula e a mensageria entram nas próximas tarefas. O RabbitMQ ainda não é necessário para iniciar a aplicação.
+Sistema modular em Java 21 e Spring Boot 4.2.1, com API REST de cadastros e matrículas, frontend Angular 22.3 e persistência no PostgreSQL. O RabbitMQ ainda não é necessário para iniciar a aplicação.
 
 ## Executar e testar
 
@@ -13,7 +13,7 @@ cd backend
 ./mvnw verify
 ```
 
-Os testes iniciam um PostgreSQL 17.12 isolado via Testcontainers, sem exigir um banco ou credenciais locais. Eles verificam as migrations, as restrições de integridade, o bloqueio da turma, a API de cadastros por HTTP, o Swagger e o endpoint de saúde.
+Os testes de integração iniciam um PostgreSQL 17.12 isolado via Testcontainers, sem exigir um banco ou credenciais locais. Exercitam cadastros, matrículas, Swagger e o endpoint de saúde por HTTP, incluindo transações independentes disputando a última vaga, a mesma matrícula e uma redução de capacidade.
 
 Para executar o JAR, use um banco PostgreSQL existente ou inicie um para desenvolvimento. Exemplo em Bash, dentro de `backend/`:
 
@@ -68,11 +68,25 @@ Disciplinas recebem `cursoId`; turmas recebem `disciplinaId`, `codigo`, `capacid
 
 Os erros usam `application/problem+json`. O código `ENTRADA_INVALIDA` (`400`) inclui `fieldErrors` com `field` e `message`. Um cadastro ou vínculo inexistente retorna `RECURSO_NAO_ENCONTRADO` (`404`). `CONFLITO_INTEGRIDADE` e `CAPACIDADE_INSUFICIENTE` retornam `409` sem aplicar a mudança.
 
+## API de matrículas
+
+| Rota (prefixo `/api/v1`) | Resultado |
+| --- | --- |
+| `POST /matriculas` com `alunoId` e `turmaId` | `201` com `Location` e matrícula `PENDENTE`, sem reservar vaga. |
+| `GET /matriculas/{id}` | `200` com `id`, `alunoId`, `turmaId` e `status`. |
+| `POST /matriculas/{id}/confirmacao` | `200` com estado `CONFIRMADA`. A turma precisa estar aberta e ter vaga. |
+| `POST /matriculas/{id}/cancelamento` | `200` com estado `CANCELADA`, inclusive se a turma estiver fechada. |
+| `GET /alunos/{id}/matriculas` e `GET /turmas/{id}/matriculas` | `200` com todos os estados, inclusive lista vazia, ou `404` se o cadastro pai não existir. |
+
+Só matrículas `CONFIRMADA` ocupam vaga; cancelar uma pendente não libera vaga. Repetir uma confirmação ou um cancelamento já efetivado retorna o estado atual sem outra transição. Turma fechada, lotação, duplicidade (inclusive após cancelamento) e tentativa de confirmar uma matrícula cancelada retornam `409` com os códigos `TURMA_FECHADA`, `SEM_VAGAS`, `MATRICULA_DUPLICADA` e `TRANSICAO_INVALIDA`, respectivamente.
+
 ## Persistência acadêmica
 
 O módulo `academico` é dono do esquema e das migrations em `db/migration/academico`. O Flyway cria o esquema e mantém o histórico nele; a conexão precisa de permissão para criá-lo na primeira inicialização. O Hibernate apenas valida o esquema. O mapeamento XML mantém as classes de domínio independentes de JPA. A auditoria terá esquema, migrations e histórico próprios, sem chaves estrangeiras entre contextos.
 
-O PostgreSQL impede a exclusão de registros referenciados e rejeita um segundo vínculo para o mesmo aluno e turma, inclusive após cancelamento. A restrição única indexa as consultas por aluno; o índice `(turma_id, status)` cobre buscas por turma e a contagem de `CONFIRMADA`. A edição e a exclusão da turma usam `TurmaRepository.findByIdForUpdate` em uma transação `READ COMMITTED`. As escritas de matrícula deverão adquirir o mesmo bloqueio antes de validar o estado da turma e contar as confirmações.
+O PostgreSQL impede a exclusão de registros referenciados e rejeita um segundo vínculo para o mesmo aluno e turma, inclusive após cancelamento. A restrição única indexa as consultas por aluno; o índice `(turma_id, status)` cobre buscas por turma e a contagem de `CONFIRMADA`.
+
+As escritas de matrícula e as alterações da turma usam `TurmaRepository.findByIdForUpdate` na mesma linha de turma, em transações `READ COMMITTED`. Para confirmar ou cancelar, o serviço consulta apenas o ID da turma antes de bloqueá-la e só depois carrega a matrícula. Assim, quem espera o bloqueio enxerga o estado confirmado pela transação anterior antes de decidir. Vagas ocupadas são contadas no banco, sem contador separado. O domínio distingue mudanças efetivas de repetições; a publicação de eventos será ligada a essas mudanças futuramente.
 
 ## Fronteiras da arquitetura
 

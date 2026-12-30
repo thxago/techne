@@ -24,6 +24,14 @@ final class RespostasOpenApi {
             }
             """;
 
+    private static final String TURMA_FECHADA = """
+            {
+              "status": 409, "title": "Conflito com o estado atual", "code": "TURMA_FECHADA",
+              "detail": "A turma precisa estar aberta para criar ou confirmar uma matricula.",
+              "instance": "/api/v1/matriculas", "fieldErrors": []
+            }
+            """;
+
     private RespostasOpenApi() {
     }
 
@@ -104,5 +112,48 @@ final class RespostasOpenApi {
                         @ExampleObject(name = "Integridade", value = CONFLITO_INTEGRIDADE)
                     }))
     @interface ConflitoTurma {
+    }
+
+    @Target(ElementType.METHOD)
+    @Retention(RetentionPolicy.RUNTIME)
+    @ApiResponse(responseCode = "409", description = "TURMA_FECHADA, MATRICULA_DUPLICADA ou CONFLITO_INTEGRIDADE",
+            content = @Content(mediaType = APPLICATION_PROBLEM_JSON_VALUE,
+                    schema = @Schema(implementation = ProblemaApi.class),
+                    examples = {
+                        @ExampleObject(name = "Turma fechada", value = TURMA_FECHADA),
+                        @ExampleObject(name = "Matricula duplicada", value = """
+                                {
+                                  "status": 409, "title": "Conflito com o estado atual", "code": "MATRICULA_DUPLICADA",
+                                  "detail": "Ja existe uma matricula para este aluno e esta turma, mesmo que cancelada.",
+                                  "instance": "/api/v1/matriculas", "fieldErrors": []
+                                }
+                                """)
+                    }))
+    @interface ConflitoCriacaoMatricula {
+    }
+
+    @Target(ElementType.METHOD)
+    @Retention(RetentionPolicy.RUNTIME)
+    @ApiResponse(responseCode = "409", description = "TURMA_FECHADA, SEM_VAGAS ou TRANSICAO_INVALIDA",
+            content = @Content(mediaType = APPLICATION_PROBLEM_JSON_VALUE,
+                    schema = @Schema(implementation = ProblemaApi.class),
+                    examples = {
+                        @ExampleObject(name = "Turma fechada", value = TURMA_FECHADA),
+                        @ExampleObject(name = "Sem vagas", value = """
+                                {
+                                  "status": 409, "title": "Conflito com o estado atual", "code": "SEM_VAGAS",
+                                  "detail": "Todas as vagas da turma estao ocupadas por matriculas confirmadas.",
+                                  "instance": "/api/v1/matriculas/1/confirmacao", "fieldErrors": []
+                                }
+                                """),
+                        @ExampleObject(name = "Matricula cancelada", value = """
+                                {
+                                  "status": 409, "title": "Conflito com o estado atual", "code": "TRANSICAO_INVALIDA",
+                                  "detail": "Uma matricula cancelada nao pode ser confirmada.",
+                                  "instance": "/api/v1/matriculas/1/confirmacao", "fieldErrors": []
+                                }
+                                """)
+                    }))
+    @interface ConflitoConfirmacaoMatricula {
     }
 }

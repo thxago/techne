@@ -2,6 +2,7 @@ package br.com.matriculas.academico.controller;
 
 import br.com.matriculas.academico.application.ConflitoAcademicoException;
 import br.com.matriculas.academico.application.RecursoNaoEncontradoException;
+import br.com.matriculas.academico.domain.RegraMatriculaException;
 import br.com.matriculas.academico.dto.ProblemaApi;
 import br.com.matriculas.academico.dto.ProblemaApi.ErroCampo;
 import jakarta.servlet.http.HttpServletRequest;
@@ -42,6 +43,12 @@ class TratamentoErrosApi extends ResponseEntityExceptionHandler {
     ResponseEntity<ProblemaApi> conflitoAcademico(ConflitoAcademicoException erro, HttpServletRequest request) {
         return responder(HttpStatus.CONFLICT, "Conflito com o estado atual", erro.getMessage(),
                 erro.getCode(), request);
+    }
+
+    @ExceptionHandler(RegraMatriculaException.class)
+    ResponseEntity<ProblemaApi> conflitoMatricula(RegraMatriculaException erro, HttpServletRequest request) {
+        return responder(HttpStatus.CONFLICT, "Conflito com o estado atual", erro.getMessage(),
+                erro.getMotivo().name(), request);
     }
 
     @ExceptionHandler({DataIntegrityViolationException.class, OptimisticLockingFailureException.class})

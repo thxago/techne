@@ -4,6 +4,7 @@ import br.com.matriculas.academico.domain.Matricula;
 import br.com.matriculas.academico.domain.RegraMatriculaException;
 import br.com.matriculas.academico.domain.Turma;
 import br.com.matriculas.academico.dto.MatriculaDto;
+import br.com.matriculas.academico.eventos.RegistroOutbox;
 import br.com.matriculas.academico.persistence.AlunoRepository;
 import br.com.matriculas.academico.persistence.MatriculaRepository;
 import br.com.matriculas.academico.persistence.TurmaRepository;
@@ -15,6 +16,9 @@ import org.springframework.transaction.annotation.Transactional;
 import java.util.List;
 
 import static br.com.matriculas.academico.domain.RegraMatriculaException.Motivo.MATRICULA_DUPLICADA;
+import static br.com.matriculas.academico.eventos.TipoEventoMatricula.CANCELADA;
+import static br.com.matriculas.academico.eventos.TipoEventoMatricula.CONFIRMADA;
+import static br.com.matriculas.academico.eventos.TipoEventoMatricula.CRIADA;
 
 @Service
 @Transactional(readOnly = true)
@@ -23,11 +27,14 @@ public class MatriculaService {
     private final MatriculaRepository matriculas;
     private final TurmaRepository turmas;
     private final AlunoRepository alunos;
+    private final RegistroOutbox outbox;
 
-    public MatriculaService(MatriculaRepository matriculas, TurmaRepository turmas, AlunoRepository alunos) {
+    public MatriculaService(MatriculaRepository matriculas, TurmaRepository turmas, AlunoRepository alunos,
+                            RegistroOutbox outbox) {
         this.matriculas = matriculas;
         this.turmas = turmas;
         this.alunos = alunos;
+        this.outbox = outbox;
     }
 
     @Transactional(isolation = Isolation.READ_COMMITTED)
@@ -38,13 +45,15 @@ public class MatriculaService {
         boolean parJaCadastrado = matriculas.existsByAlunoIdAndTurmaId(aluno.getId(), turma.getId());
         var matricula = Matricula.criar(aluno, turma, parJaCadastrado);
         try {
-            return MatriculaDto.Saida.de(matriculas.saveAndFlush(matricula));
+            matriculas.saveAndFlush(matricula);
         } catch (DataIntegrityViolationException erro) {
             if (MatriculaRepository.violaUnicidadeDoPar(erro)) {
                 throw new RegraMatriculaException(MATRICULA_DUPLICADA, erro);
             }
             throw erro;
         }
+        outbox.registrar(CRIADA, matricula);
+        return MatriculaDto.Saida.de(matricula);
     }
 
     public MatriculaDto.Saida consultar(long id) {
@@ -69,14 +78,18 @@ public class MatriculaService {
     public MatriculaDto.Saida confirmar(long id) {
         var matricula = carregarSobBloqueioDaTurma(id);
         long ocupadas = matriculas.countConfirmadasPorTurma(matricula.getTurma().getId());
-        matricula.confirmar(ocupadas);
+        if (matricula.confirmar(ocupadas)) {
+            outbox.registrar(CONFIRMADA, matricula);
+        }
         return MatriculaDto.Saida.de(matricula);
     }
 
     @Transactional(isolation = Isolation.READ_COMMITTED)
     public MatriculaDto.Saida cancelar(long id) {
         var matricula = carregarSobBloqueioDaTurma(id);
-        matricula.cancelar();
+        if (matricula.cancelar()) {
+            outbox.registrar(CANCELADA, matricula);
+        }
         return MatriculaDto.Saida.de(matricula);
     }
 

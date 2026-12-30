@@ -1,0 +1,16 @@
+{
+  "properties": [
+    {
+      "name": "matriculas.outbox.agendamento-habilitado",
+      "type": "java.lang.Boolean",
+      "description": "Habilita o despacho agendado da outbox de matrículas.",
+      "defaultValue": true
+    },
+    {
+      "name": "matriculas.outbox.intervalo",
+      "type": "java.time.Duration",
+      "description": "Tempo de espera entre execuções do despachante da outbox.",
+      "defaultValue": "1s"
+    }
+  ]
+}

@@ -15,8 +15,7 @@ record EventoMatriculaV1(UUID eventId, String eventType, int version,
 
     EventoMatriculaV1 {
         if (eventId == null || version != 1 || matriculaId <= 0 || alunoId <= 0 || turmaId <= 0
-                || occurredAt == null
-                || correlationId == null || !CORRELACAO_VALIDA.matcher(correlationId).matches()) {
+                || occurredAt == null || !correlacaoValida(correlationId)) {
             throw new IllegalArgumentException("Envelope de evento invalido");
         }
         var estadoEsperado = switch (eventType) {
@@ -28,6 +27,10 @@ record EventoMatriculaV1(UUID eventId, String eventType, int version,
         if (!estadoEsperado.equals(status)) {
             throw new IllegalArgumentException("Estado incompativel com o evento");
         }
+    }
+
+    static boolean correlacaoValida(String valor) {
+        return valor != null && CORRELACAO_VALIDA.matcher(valor).matches();
     }
 
     static final class InstanteUtc extends StdConverter<String, Instant> {

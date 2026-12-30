@@ -10,6 +10,8 @@ import org.springframework.context.ApplicationContext;
 import org.springframework.context.annotation.Import;
 import org.springframework.http.HttpStatus;
 import org.springframework.test.context.ActiveProfiles;
+import org.testcontainers.postgresql.PostgreSQLContainer;
+import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
 
 import java.io.IOException;
@@ -18,6 +20,9 @@ import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.time.Duration;
+import java.util.HashSet;
+import java.util.List;
+import java.util.UUID;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
@@ -26,11 +31,16 @@ import static org.assertj.core.api.Assertions.assertThat;
 @ActiveProfiles("sem-broker")
 class MatriculasApplicationTest {
 
+    private static final String CORRELACAO = "X-Correlation-ID";
+
     @Autowired
     private ApplicationContext context;
 
     @Autowired
     private JsonMapper jsonMapper;
+
+    @Autowired
+    private PostgreSQLContainer postgres;
 
     @LocalServerPort
     private int port;
@@ -42,16 +52,56 @@ class MatriculasApplicationTest {
     }
 
     @Test
-    void respondeAoHealthComPostgresESemBroker() throws IOException, InterruptedException {
-        var request = HttpRequest.newBuilder(URI.create("http://localhost:" + port + "/actuator/health"))
-                .timeout(Duration.ofSeconds(10))
-                .build();
-
+    void prontidaoDependeDoPostgresSemAfetarALiveness() throws Exception {
         try (var http = HttpClient.newHttpClient()) {
-            var response = http.send(request, HttpResponse.BodyHandlers.ofString());
+            assertThat(health(http, "", 200).path("status").asString()).isEqualTo("UP");
+            assertThat(health(http, "/liveness", 200).path("status").asString()).isEqualTo("UP");
+            assertThat(health(http, "/readiness", 200).at("/components/db/status").asString()).isEqualTo("UP");
 
-            assertThat(response.statusCode()).isEqualTo(HttpStatus.OK.value());
-            assertThat(jsonMapper.readTree(response.body()).path("status").asString()).isEqualTo("UP");
+            var docker = postgres.getDockerClient();
+            var containerId = postgres.getContainerId();
+            docker.pauseContainerCmd(containerId).exec();
+            try {
+                assertThat(health(http, "/liveness", 200).path("status").asString()).isEqualTo("UP");
+                assertThat(health(http, "/readiness", 503).at("/components/db/status").asString()).isEqualTo("DOWN");
+            } finally {
+                docker.unpauseContainerCmd(containerId).exec();
+            }
+            assertThat(health(http, "/readiness", 200).at("/components/db/status").asString()).isEqualTo("UP");
         }
+    }
+
+    @Test
+    void geraCorrelacaoParaCabecalhoAusenteInvalidoOuRepetido() throws Exception {
+        var gerados = new HashSet<String>();
+        try (var http = HttpClient.newHttpClient()) {
+            for (var valores : List.of(List.<String>of(), List.of("id invalido"), List.of("x".repeat(129)),
+                    List.of("primeiro", "segundo"))) {
+                var requisicao = requisicao("/api/v1/matriculas/0");
+                valores.forEach(valor -> requisicao.header(CORRELACAO, valor));
+                var resposta = enviar(http, requisicao.build());
+                assertThat(resposta.statusCode()).isEqualTo(HttpStatus.BAD_REQUEST.value());
+                var id = resposta.headers().firstValue(CORRELACAO).orElseThrow();
+                assertThat(UUID.fromString(id).toString()).isEqualTo(id);
+                assertThat(gerados.add(id)).isTrue();
+                assertThat(jsonMapper.readTree(resposta.body()).path("correlationId").asString()).isEqualTo(id);
+            }
+        }
+    }
+
+    private JsonNode health(HttpClient http, String grupo, int status) throws IOException, InterruptedException {
+        var resposta = enviar(http, requisicao("/actuator/health" + grupo).build());
+        assertThat(resposta.statusCode()).as(resposta.body()).isEqualTo(status);
+        return jsonMapper.readTree(resposta.body());
+    }
+
+    private HttpRequest.Builder requisicao(String caminho) {
+        return HttpRequest.newBuilder(URI.create("http://localhost:" + port + caminho))
+                .timeout(Duration.ofSeconds(10));
+    }
+
+    private static HttpResponse<String> enviar(HttpClient http, HttpRequest requisicao)
+            throws IOException, InterruptedException {
+        return http.send(requisicao, HttpResponse.BodyHandlers.ofString());
     }
 }

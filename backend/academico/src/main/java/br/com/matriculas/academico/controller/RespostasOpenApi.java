@@ -20,7 +20,7 @@ final class RespostasOpenApi {
             {
               "status": 409, "title": "Conflito com o estado atual", "code": "CONFLITO_INTEGRIDADE",
               "detail": "Remova os registros vinculados antes de excluir este cadastro.",
-              "instance": "/api/v1/turmas/1", "fieldErrors": []
+              "instance": "/api/v1/turmas/1", "correlationId": "avaliacao-123", "fieldErrors": []
             }
             """;
 
@@ -28,7 +28,7 @@ final class RespostasOpenApi {
             {
               "status": 409, "title": "Conflito com o estado atual", "code": "TURMA_FECHADA",
               "detail": "A turma precisa estar aberta para criar ou confirmar uma matricula.",
-              "instance": "/api/v1/matriculas", "fieldErrors": []
+              "instance": "/api/v1/matriculas", "correlationId": "avaliacao-123", "fieldErrors": []
             }
             """;
 
@@ -65,6 +65,7 @@ final class RespostasOpenApi {
                               "status": 400, "title": "Entrada com erro", "code": "ENTRADA_INVALIDA",
                               "detail": "Revise o formato e os valores informados.",
                               "instance": "/api/v1/alunos",
+                              "correlationId": "avaliacao-123",
                               "fieldErrors": [{"field": "nome", "message": "must not be blank"}]
                             }
                             """)))
@@ -80,6 +81,7 @@ final class RespostasOpenApi {
                             {
                               "status": 404, "title": "Cadastro inexistente", "code": "RECURSO_NAO_ENCONTRADO",
                               "detail": "Aluno de ID 1 inexistente.", "instance": "/api/v1/alunos/1",
+                              "correlationId": "avaliacao-123",
                               "fieldErrors": []
                             }
                             """)))
@@ -106,7 +108,7 @@ final class RespostasOpenApi {
                                   "status": 409, "title": "Conflito com o estado atual",
                                   "code": "CAPACIDADE_INSUFICIENTE",
                                   "detail": "A capacidade precisa acomodar as 2 vagas ocupadas.",
-                                  "instance": "/api/v1/turmas/1", "fieldErrors": []
+                                  "instance": "/api/v1/turmas/1", "correlationId": "avaliacao-123", "fieldErrors": []
                                 }
                                 """),
                         @ExampleObject(name = "Integridade", value = CONFLITO_INTEGRIDADE)
@@ -125,7 +127,7 @@ final class RespostasOpenApi {
                                 {
                                   "status": 409, "title": "Conflito com o estado atual", "code": "MATRICULA_DUPLICADA",
                                   "detail": "Ja existe uma matricula para este aluno e esta turma, mesmo que cancelada.",
-                                  "instance": "/api/v1/matriculas", "fieldErrors": []
+                                  "instance": "/api/v1/matriculas", "correlationId": "avaliacao-123", "fieldErrors": []
                                 }
                                 """)
                     }))
@@ -143,14 +145,16 @@ final class RespostasOpenApi {
                                 {
                                   "status": 409, "title": "Conflito com o estado atual", "code": "SEM_VAGAS",
                                   "detail": "Todas as vagas da turma estao ocupadas por matriculas confirmadas.",
-                                  "instance": "/api/v1/matriculas/1/confirmacao", "fieldErrors": []
+                                  "instance": "/api/v1/matriculas/1/confirmacao",
+                                  "correlationId": "avaliacao-123", "fieldErrors": []
                                 }
                                 """),
                         @ExampleObject(name = "Matricula cancelada", value = """
                                 {
                                   "status": 409, "title": "Conflito com o estado atual", "code": "TRANSICAO_INVALIDA",
                                   "detail": "Uma matricula cancelada nao pode ser confirmada.",
-                                  "instance": "/api/v1/matriculas/1/confirmacao", "fieldErrors": []
+                                  "instance": "/api/v1/matriculas/1/confirmacao",
+                                  "correlationId": "avaliacao-123", "fieldErrors": []
                                 }
                                 """)
                     }))

@@ -3,6 +3,7 @@ package br.com.matriculas.academico.persistence;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Repository;
 
+import java.util.Objects;
 import java.util.Optional;
 import java.util.UUID;
 
@@ -20,6 +21,12 @@ public class OutboxRepository {
                 insert into academico.outbox_matriculas (event_id, correlation_id, routing_key, payload)
                 values (?, ?, ?, cast(? as jsonb))
                 """, eventId, correlationId, chave, payload);
+    }
+
+    public long contarPendentes() {
+        return Objects.requireNonNull(jdbc.queryForObject("""
+                select count(*) from academico.outbox_matriculas where enviado_em is null
+                """, Long.class));
     }
 
     public Optional<Envio> bloquearProximo() {

@@ -47,7 +47,7 @@ docker exec matriculas-rabbitmq rabbitmq-diagnostics -q check_port_connectivity
 java -jar app/target/matriculas.jar
 ```
 
-Com o JAR em execução, acesse <http://localhost:8080/actuator/health>. O painel local do RabbitMQ fica em <http://localhost:15672>. Para encerrar os serviços de desenvolvimento, use `docker stop matriculas-rabbitmq matriculas-postgres`; os volumes conservam os dados.
+Com o JAR em execução, confira a prontidão em <http://localhost:8080/actuator/health/readiness>. O painel local do RabbitMQ fica em <http://localhost:15672>. Para encerrar os serviços de desenvolvimento, use `docker stop matriculas-rabbitmq matriculas-postgres`; os volumes conservam os dados.
 
 Em outro terminal, na raiz:
 
@@ -88,7 +88,7 @@ Com o backend em execução, acesse o [Swagger UI](http://localhost:8080/swagger
 
 Disciplinas recebem `cursoId`; turmas recebem `disciplinaId`, `codigo`, `capacidade` e `status` (`ABERTA` ou `FECHADA`). Use `PUT` com todos os campos para fechar ou reabrir uma turma. A edição não altera o estado das matrículas e não permite reduzir a capacidade abaixo da quantidade confirmada.
 
-Os erros usam `application/problem+json`. O código `ENTRADA_INVALIDA` (`400`) inclui `fieldErrors` com `field` e `message`. Um cadastro ou vínculo inexistente retorna `RECURSO_NAO_ENCONTRADO` (`404`). `CONFLITO_INTEGRIDADE` e `CAPACIDADE_INSUFICIENTE` retornam `409` sem aplicar a mudança.
+Os erros usam `application/problem+json` e incluem `correlationId`. O código `ENTRADA_INVALIDA` (`400`) inclui `fieldErrors` com `field` e `message`. Um cadastro ou vínculo inexistente retorna `RECURSO_NAO_ENCONTRADO` (`404`). `CONFLITO_INTEGRIDADE` e `CAPACIDADE_INSUFICIENTE` retornam `409` sem aplicar a mudança. Uma falha ao obter conexão com o banco retorna `503` (`BANCO_INDISPONIVEL`).
 
 ## API de matrículas
 
@@ -134,7 +134,7 @@ As mensagens são JSON UTF-8 persistente, publicadas na exchange durável `matri
 }
 ```
 
-O evento usa IDs técnicos, sem nomes ou e-mails. `eventId` também é o `message_id` AMQP. A mensagem propaga o `correlationId` válido do contexto de logging, ou usa o próprio `eventId` na ausência dele. Os logs das fronteiras de publicação e consumo registram esses IDs, sem imprimir o corpo. Para exibir os campos ao investigar no console, inicie o JAR com `LOGGING_STRUCTURED_FORMAT_CONSOLE=logstash`.
+O evento usa IDs técnicos, sem nomes ou e-mails. `eventId` também é o `message_id` AMQP. A mensagem propaga o `correlationId` válido da requisição ou, para chamadas internas sem esse contexto, usa o próprio `eventId`. Os logs de publicação e consumo registram esses IDs, sem imprimir o corpo.
 
 O despachante roda fora da transação de negócio, a cada segundo por padrão, e reivindica uma linha por transação com `FOR UPDATE SKIP LOCKED`. Assim, instâncias concorrentes não reivindicam a mesma linha enquanto o envio está em curso. A outbox só marca `enviado_em` após o ACK correlacionado do RabbitMQ e sem retorno por falta de rota. Falhas preservam o evento e reagendam o envio com intervalo exponencial de 1 a 60 segundos. A API pode continuar gravando matrículas quando apenas o broker está fora do ar.
 
@@ -164,6 +164,56 @@ Para reprocessar um evento válido após corrigir a causa, use um cliente AMQP:
 3. Consulte `SELECT * FROM auditoria.eventos_matricula WHERE event_id = '3ed94355-ffc5-42ed-9273-906b15007710';` com o ID real e confira os dados do evento. Só após verificar o histórico confirme a entrega original da DLQ com `basic.ack`. Se não conseguir verificar, devolva a entrega original à DLQ com `basic.nack` e `requeue=true` e investigue antes de repetir.
 
 O teste `MensageriaMatriculasTest` reproduz ambos os reprocessamentos com PostgreSQL e RabbitMQ reais.
+
+## Observabilidade e operação
+
+Envie `X-Correlation-ID` para acompanhar uma operação da API até a auditoria. O valor deve ocorrer uma única vez e ter de 1 a 128 caracteres dentre `A-Z`, `a-z`, `0-9`, `.`, `_` e `-`. Se faltar ou for inválido, a API gera um UUID. A resposta devolve o valor adotado em `X-Correlation-ID` e, nos erros padronizados, em `correlationId`. Use somente identificadores técnicos, nunca credenciais ou dados pessoais.
+
+Os logs são JSON por padrão, com `@timestamp`, `level` e `module` (`app`, `academico` ou `auditoria`). Nas requisições e eventos, use `correlationId` para juntar os registros; use `eventId` para distinguir eventos ou encontrar as tentativas de um mesmo evento. Os registros de mudança de matrícula só são emitidos após o commit. Os logs operacionais não incluem corpos de requisição, payloads de eventos, nomes ou e-mails. A saída JSON omite stack traces, que poderiam carregar valores de entrada ou dados de conexão.
+
+| Endpoint no backend (`http://localhost:8080`) | Uso |
+| --- | --- |
+| `GET /actuator/health/liveness` | Estado do processo; não consulta PostgreSQL ou RabbitMQ. |
+| `GET /actuator/health/readiness` | Prontidão da API; responde `503` se o PostgreSQL não estiver disponível. Não depende do RabbitMQ. |
+| `GET /actuator/health` | Diagnóstico agregado, com o estado de `db` e `rabbit`, sem detalhes de conexão. Se apenas `rabbit` estiver `DOWN`, retorna `503`, mas a readiness fica `UP` e a API continua gravando na outbox. Não use este endpoint para retirar a API de operação. |
+| `GET /actuator/metrics` e `GET /actuator/metrics/{nome}` | Lista e consulta de métricas do Micrometer. Use `tag=chave:valor` para filtrar. |
+
+Mantenha o Actuator na rede de operação. O proxy do frontend encaminha `/api/v1`, não `/actuator`.
+
+| Métrica | Leitura |
+| --- | --- |
+| `http.server.requests` | `COUNT` mede o volume; `TOTAL_TIME` e `MAX` medem latência em segundos. Filtre por `method`, `status` e pelo **molde** da rota em `uri`, não pela URL com um ID. |
+| `matriculas.confirmacoes` | Confirmações efetivas, após commit. Repetir uma confirmação ou fazer rollback não incrementa o contador. |
+| `matriculas.conflitos` | Respostas `409` por regra de matrícula, filtráveis por `motivo`, por exemplo `SEM_VAGAS`. |
+| `matriculas.mensageria.falhas` | Falhas por `etapa` e `motivo`: tentativas de publicação malsucedidas ou entregas rejeitadas no consumo. Um retry de consumo que termina com sucesso não conta como rejeição. |
+| `matriculas.outbox.pendentes` | Quantidade de eventos ainda não marcados como enviados, inclusive os reagendados. Leitura indisponível quando o banco cai; não equivale a uma fila vazia. |
+
+```sh
+api=http://localhost:8080
+curl -sS "$api/actuator/health/readiness"
+curl -sS "$api/actuator/metrics/matriculas.confirmacoes"
+curl -sS "$api/actuator/metrics/matriculas.conflitos?tag=motivo:SEM_VAGAS"
+curl -sS "$api/actuator/metrics/matriculas.mensageria.falhas?tag=etapa:publicacao"
+curl -sS "$api/actuator/metrics/matriculas.outbox.pendentes"
+curl -sS -G "$api/actuator/metrics/http.server.requests" \
+  --data-urlencode 'tag=method:POST' --data-urlencode 'tag=status:409' \
+  --data-urlencode 'tag=uri:/api/v1/matriculas/{id}/confirmacao'
+```
+
+As séries de falhas, conflitos e HTTP aparecem depois da primeira ocorrência correspondente; antes disso, uma consulta filtrada pode retornar `404`. Os contadores reiniciam com o processo e não usam IDs como tags.
+
+**Diagnosticar um `409`.** Em uma turma aberta com capacidade 1, confirme a primeira matrícula e tente confirmar uma segunda pendente. Troque `42` pelo ID da segunda:
+
+```sh
+curl -si -X POST -H 'X-Correlation-ID: avaliacao-409' \
+  "$api/api/v1/matriculas/42/confirmacao"
+```
+
+Leia o `code` no problema, procure `avaliacao-409` nos logs JSON e confira `matriculas.conflitos` para o motivo correspondente. `SEM_VAGAS` mantém a matrícula pendente; não há evento de confirmação para essa tentativa.
+
+**Publicação atrasada.** Confira `components.rabbit.status` no diagnóstico, a contagem de `matriculas.outbox.pendentes` e o contador da etapa `publicacao`. Procure o `correlationId` ou `eventId` no log `Publicacao da outbox reagendada`; `motivo` diferencia falta de rota, NACK, expiração e falha de envio. Use a [consulta da outbox](#inspecionar-e-reprocessar-falhas) para conferir a próxima tentativa e confirme que o mesmo `eventId` foi publicado e consumido após a recuperação.
+
+**Mensagem na DLQ.** Compare `message_id` e `correlation_id` da entrega com `eventId` e `correlationId` no log `Entrega de matricula rejeitada para DLQ`. Consulte `matriculas.mensageria.falhas?tag=etapa:consumo` para separar `EVENTO_INVALIDO` de `FALHA_PERSISTENCIA`. Confira `x-death` sem remover a entrega e siga o [procedimento de reprocessamento](#inspecionar-e-reprocessar-falhas) somente se o envelope for válido e a causa estiver corrigida.
 
 ## Fronteiras da arquitetura
 

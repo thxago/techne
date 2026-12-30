@@ -124,6 +124,36 @@ class MatriculasApiTest {
     }
 
     @Test
+    void metricasContamSomenteConfirmacoesComCommitEMostramConflitoPorRota() throws Exception {
+        var caminhoConfirmacoes = "/actuator/metrics/matriculas.confirmacoes";
+        var caminhoConflitos = "/actuator/metrics/matriculas.conflitos?tag=motivo:SEM_VAGAS";
+        var caminhoHttp = "/actuator/metrics/http.server.requests?tag=method:POST&tag=status:409"
+                + "&tag=uri:/api/v1/matriculas/%7Bid%7D/confirmacao";
+        double confirmacoesAntes = medida(caminhoConfirmacoes, "COUNT");
+        double conflitosAntes = medida(caminhoConflitos, "COUNT");
+        double latenciaAntes = medida(caminhoHttp, "TOTAL_TIME");
+        double requisicoesAntes = medida(caminhoHttp, "COUNT");
+
+        long turma = id(cadastrarTurma(1));
+        long primeira = criarMatricula(cadastrarAluno("Ana"), turma);
+        long segunda = criarMatricula(cadastrarAluno("Bia"), turma);
+        new TransactionTemplate(transactionManager).executeWithoutResult(tx -> {
+            servico.confirmar(primeira);
+            tx.setRollbackOnly();
+        });
+        assertThat(medida(caminhoConfirmacoes, "COUNT")).isEqualTo(confirmacoesAntes);
+
+        confirmar(primeira);
+        confirmar(primeira);
+        problema(enviar(acao(segunda, "confirmacao")), 409, "SEM_VAGAS");
+
+        assertThat(medida(caminhoConfirmacoes, "COUNT")).isEqualTo(confirmacoesAntes + 1);
+        assertThat(medida(caminhoConflitos, "COUNT")).isEqualTo(conflitosAntes + 1);
+        assertThat(medida(caminhoHttp, "COUNT")).isEqualTo(requisicoesAntes + 1);
+        assertThat(medida(caminhoHttp, "TOTAL_TIME")).isGreaterThan(latenciaAntes);
+    }
+
+    @Test
     void validaEntradaEIdentificaRecursosAusentesSemConfundirListaVazia() throws Exception {
         long aluno = cadastrarAluno("Ana");
         long turma = id(cadastrarTurma(1));
@@ -396,6 +426,19 @@ class MatriculasApiTest {
         return json(enviar(requisicao("GET", caminho, null)), 200);
     }
 
+    private double medida(String caminho, String estatistica) throws Exception {
+        var resposta = enviar(requisicao("GET", caminho, null));
+        if (resposta.statusCode() == 404) {
+            return 0;
+        }
+        for (var medida : json(resposta, 200).path("measurements")) {
+            if (estatistica.equals(medida.path("statistic").asString())) {
+                return medida.path("value").asDouble();
+            }
+        }
+        throw new AssertionError("Estatistica ausente: " + estatistica + " em " + caminho);
+    }
+
     private static long id(JsonNode cadastro) {
         return cadastro.path("id").asLong();
     }
@@ -412,6 +455,8 @@ class MatriculasApiTest {
         assertThat(problema.path("status").asInt()).isEqualTo(status);
         assertThat(problema.path("instance").asString()).isEqualTo(resposta.request().uri().getPath());
         assertThat(problema.path("code").asString()).isEqualTo(codigo);
+        assertThat(resposta.headers().firstValue("X-Correlation-ID"))
+                .contains(problema.path("correlationId").asString());
         assertThat(problema.path("title").asString()).isNotBlank();
         assertThat(problema.path("detail").asString()).isNotBlank();
         assertThat(problema.path("fieldErrors").isArray()).isTrue();

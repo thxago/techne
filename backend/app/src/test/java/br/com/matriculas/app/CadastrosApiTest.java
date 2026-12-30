@@ -231,6 +231,7 @@ class CadastrosApiTest {
         assertThat(esquemas.at("/TurmaEntrada/properties/status/enum")).extracting(JsonNode::asString)
                 .containsExactlyInAnyOrder("ABERTA", "FECHADA");
         assertThat(esquemas.at("/ProblemaApi/properties/fieldErrors/type").asString()).isEqualTo("array");
+        assertThat(esquemas.at("/ProblemaApi/properties/correlationId/type").asString()).isEqualTo("string");
         var conflitoTurma = caminhos.path(TURMAS + "/{id}").at("/put/responses/409/description").asString();
         assertThat(conflitoTurma).contains("CAPACIDADE_INSUFICIENTE");
     }

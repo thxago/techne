@@ -1,8 +1,13 @@
 spring:
   application:
     name: matriculas
+  main:
+    banner-mode: off
   datasource:
     url: jdbc:postgresql://localhost:5432/matriculas
+    hikari:
+      connection-timeout: 3000
+      validation-timeout: 1000
   flyway:
     default-schema: academico
     locations: classpath:db/migration/academico
@@ -50,3 +55,32 @@ springdoc:
 
 server:
   port: 8080
+
+logging:
+  structured:
+    format:
+      console: logstash
+      file: logstash
+    json:
+      customizer: br.com.matriculas.app.observabilidade.ModuloLogJson
+      exclude: stack_trace
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,metrics
+  endpoint:
+    health:
+      show-components: always
+      show-details: never
+      probes:
+        enabled: true
+      group:
+        liveness:
+          include:
+            - livenessState
+        readiness:
+          include:
+            - readinessState
+            - db

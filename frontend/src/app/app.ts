@@ -1,9 +1,12 @@
 import { Component } from '@angular/core';
-import { RouterOutlet } from '@angular/router';
+import { RouterLink, RouterLinkActive, RouterOutlet } from '@angular/router';
+import { linksNavegacao } from './app.routes';
 
 @Component({
   selector: 'app-root',
-  imports: [RouterOutlet],
-  template: '<main><router-outlet /></main>',
+  imports: [RouterLink, RouterLinkActive, RouterOutlet],
+  templateUrl: './app.html',
 })
-export class App {}
+export class App {
+  protected readonly links = linksNavegacao;
+}

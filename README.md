@@ -56,10 +56,11 @@ cd frontend
 npm ci
 npm run build
 npm test
+npm run format:check
 npm start
 ```
 
-O build gera `frontend/dist/frontend/browser/`, o teste de roteamento é não interativo e o servidor de desenvolvimento fica em <http://localhost:4200>.
+O build gera `frontend/dist/frontend/browser/`. Os testes são não interativos e cobrem navegação, validação de formulários, estados de matrícula e conflitos da API. Com o backend na porta `8080`, acesse <http://localhost:4200>: o Angular encaminha `/api/v1` para o backend pelo `frontend/proxy.conf.json`.
 
 ## Configuração por ambiente
 
@@ -72,6 +73,14 @@ O backend usa o binding nativo do Spring Boot para sobrescrever `backend/app/src
 | `SPRING_RABBITMQ_HOST`, `SPRING_RABBITMQ_PORT`, `SPRING_RABBITMQ_USERNAME`, `SPRING_RABBITMQ_PASSWORD` | Conexão do RabbitMQ, por padrão em `localhost:5672`. Forneça usuário e senha no ambiente. |
 
 Forneça as credenciais pelo ambiente de execução, sem gravá-las no repositório. Para alterar a porta do frontend em desenvolvimento, use `npm start -- --port 4300`.
+
+## Interface acadêmica
+
+Use o menu **Alunos**, **Cursos**, **Disciplinas** e **Turmas** para cadastrar e consultar registros. Para criar uma disciplina, selecione um curso já cadastrado. Para criar uma turma, selecione uma disciplina e informe a capacidade e o estado. A lista permite editar e excluir; exclusões pedem confirmação e a API informa se ainda há registros vinculados.
+
+Em **Matrículas**, escolha um aluno e uma turma e clique em **Criar matrícula**. A tela exibe a matrícula pendente e as ações disponíveis. Use **Consultar matrículas** para listar por aluno ou turma. Se a confirmação falhar por lotação, turma fechada ou mudança concorrente, a interface mostra o conflito e relê a consulta aplicável. O estado mostrado vem da API: a interface não reserva vagas nem confirma antes da resposta.
+
+O frontend usa o mesmo endereço relativo `/api/v1` em desenvolvimento e em produção. O `frontend/nginx.conf` serve o build, mantém as rotas diretas do Angular e encaminha `/api/v1` para o serviço `backend:8080` na rede do Compose.
 
 ## API de cadastros
 

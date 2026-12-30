@@ -6,7 +6,7 @@
     "start": "ng serve",
     "build": "ng build",
     "test": "ng test --watch=false",
-    "format:check": "prettier --check \"src/**/*.{ts,html,css}\" angular.json package.json \"tsconfig*.json\""
+    "format:check": "prettier --check \"src/**/*.{ts,html,css}\" angular.json package.json proxy.conf.json \"tsconfig*.json\""
   },
   "private": true,
   "packageManager": "npm@11.21.3",
@@ -25,6 +25,7 @@
     "@angular/common": "22.3.4",
     "@angular/compiler": "22.3.4",
     "@angular/core": "22.3.4",
+    "@angular/forms": "22.3.4",
     "@angular/platform-browser": "22.3.4",
     "@angular/router": "22.3.4",
     "rxjs": "7.8.2",

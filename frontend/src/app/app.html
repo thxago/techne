@@ -1,0 +1,24 @@
+<button class="atalho" type="button" (click)="conteudo.focus()">Pular para o conteúdo</button>
+<header class="cabecalho">
+  <div class="cabecalho-interior">
+    <span class="marca">Secretaria acadêmica</span>
+    <nav aria-label="Navegação principal">
+      <ul>
+        @for (link of links; track link.caminho) {
+          <li>
+            <a
+              [routerLink]="link.caminho"
+              routerLinkActive="ativo"
+              [routerLinkActiveOptions]="{ exact: true }"
+              ariaCurrentWhenActive="page"
+              >{{ link.rotulo }}</a
+            >
+          </li>
+        }
+      </ul>
+    </nav>
+  </div>
+</header>
+<main #conteudo id="conteudo" tabindex="-1">
+  <router-outlet />
+</main>

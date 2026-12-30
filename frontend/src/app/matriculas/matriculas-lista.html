@@ -6,7 +6,9 @@
         <th scope="col">Aluno</th>
         <th scope="col">Turma</th>
         <th scope="col">Estado</th>
-        <th scope="col">Ações</th>
+        @if (podeEscrever()) {
+          <th scope="col">Ações</th>
+        }
       </tr>
     </thead>
     <tbody>
@@ -20,33 +22,35 @@
               {{ statusMatricula[matricula.status] }}
             </span>
           </td>
-          <td>
-            @if (matricula.status === 'CANCELADA') {
-              <span class="secundario">Nenhuma</span>
-            } @else {
-              <div class="acoes">
-                @if (matricula.status === 'PENDENTE') {
+          @if (podeEscrever()) {
+            <td>
+              @if (matricula.status === 'CANCELADA') {
+                <span class="secundario">Nenhuma</span>
+              } @else {
+                <div class="acoes">
+                  @if (matricula.status === 'PENDENTE') {
+                    <button
+                      type="button"
+                      [disabled]="bloqueada()"
+                      [attr.aria-label]="'Confirmar matrícula #' + matricula.id"
+                      (click)="alterar.emit({ matricula, tipo: 'confirmacao' })"
+                    >
+                      Confirmar
+                    </button>
+                  }
                   <button
                     type="button"
+                    class="perigo"
                     [disabled]="bloqueada()"
-                    [attr.aria-label]="'Confirmar matrícula #' + matricula.id"
-                    (click)="alterar.emit({ matricula, tipo: 'confirmacao' })"
+                    [attr.aria-label]="'Cancelar matrícula #' + matricula.id"
+                    (click)="alterar.emit({ matricula, tipo: 'cancelamento' })"
                   >
-                    Confirmar
+                    Cancelar
                   </button>
-                }
-                <button
-                  type="button"
-                  class="perigo"
-                  [disabled]="bloqueada()"
-                  [attr.aria-label]="'Cancelar matrícula #' + matricula.id"
-                  (click)="alterar.emit({ matricula, tipo: 'cancelamento' })"
-                >
-                  Cancelar
-                </button>
-              </div>
-            }
-          </td>
+                </div>
+              }
+            </td>
+          }
         </tr>
       }
     </tbody>

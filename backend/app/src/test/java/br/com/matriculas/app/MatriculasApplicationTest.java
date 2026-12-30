@@ -59,7 +59,7 @@ class MatriculasApplicationTest {
     void aplicaMigracoesVersionadasNosDoisEsquemas() {
         assertThat(jdbc.queryForList("""
                 select version from academico.flyway_schema_history where success and version is not null
-                """, String.class)).contains("1", "2");
+                """, String.class)).contains("1", "2", "3");
         assertThat(jdbc.queryForList("""
                 select version from auditoria.flyway_schema_history where success and version is not null
                 """, String.class)).contains("1");
@@ -88,12 +88,12 @@ class MatriculasApplicationTest {
     @Test
     void geraCorrelacaoParaCabecalhoAusenteInvalidoOuRepetido() throws Exception {
         var gerados = new HashSet<String>();
-        try (var http = HttpClient.newHttpClient()) {
+        try (var sessao = SessaoTeste.gestor(port)) {
             for (var valores : List.of(List.<String>of(), List.of("id invalido"), List.of("x".repeat(129)),
                     List.of("primeiro", "segundo"))) {
-                var requisicao = requisicao("/api/v1/matriculas/0");
+                var requisicao = sessao.requisicao("/api/v1/matriculas/0");
                 valores.forEach(valor -> requisicao.header(CORRELACAO, valor));
-                var resposta = enviar(http, requisicao.build());
+                var resposta = sessao.enviar(requisicao.build());
                 assertThat(resposta.statusCode()).isEqualTo(HttpStatus.BAD_REQUEST.value());
                 var id = resposta.headers().firstValue(CORRELACAO).orElseThrow();
                 assertThat(UUID.fromString(id).toString()).isEqualTo(id);

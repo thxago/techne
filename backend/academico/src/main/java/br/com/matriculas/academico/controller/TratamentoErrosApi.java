@@ -112,7 +112,11 @@ class TratamentoErrosApi extends ResponseEntityExceptionHandler {
                             mensagem(violacao.getDefaultMessage()))))
                     .toList();
             case MethodArgumentTypeMismatchException conversao ->
-                    List.of(new ErroCampo(conversao.getName(), "Informe um identificador inteiro positivo."));
+                    List.of(new ErroCampo(conversao.getName(), switch (conversao.getName()) {
+                        case "pagina", "tamanho" -> "Informe um numero inteiro.";
+                        case "status" -> "Use PENDENTE, CONFIRMADA ou CANCELADA.";
+                        default -> "Informe um identificador inteiro positivo.";
+                    }));
             case HttpMessageNotReadableException leitura -> erroDeLeitura(leitura);
             default -> List.of();
         };

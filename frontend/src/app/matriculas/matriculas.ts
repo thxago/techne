@@ -3,6 +3,7 @@ import { FormControl, FormGroup, ReactiveFormsModule, Validators } from '@angula
 import { RouterLink } from '@angular/router';
 import { problemaApi, ProblemaApi, semErroNoCampo } from '../api/problema-api';
 import { Aluno, CadastrosApi, Turma } from '../cadastros/cadastros.api';
+import { Sessao } from '../sessao/sessao';
 import { erroDoCampo } from '../shared/formulario';
 import { MatriculasLista } from './matriculas-lista';
 import {
@@ -11,11 +12,13 @@ import {
   Matricula,
   MatriculaEntrada,
   MatriculasApi,
+  PaginaMatriculas,
   statusMatricula,
+  StatusMatricula,
 } from './matriculas.api';
 
-interface ResultadoConsulta extends FiltroMatriculas {
-  readonly matriculas: Matricula[];
+interface ResultadoConsulta extends FiltroMatriculas, PaginaMatriculas {
+  readonly pagina: number;
 }
 
 @Component({
@@ -26,6 +29,9 @@ interface ResultadoConsulta extends FiltroMatriculas {
 export class Matriculas {
   private readonly api = inject(MatriculasApi);
   private readonly cadastros = inject(CadastrosApi);
+  protected readonly podeEscrever = inject(Sessao).podeEscrever;
+  protected readonly estadosMatricula = statusMatricula;
+  protected readonly estados = Object.entries(statusMatricula);
   protected readonly alunos = signal<Aluno[]>([]);
   protected readonly turmas = signal<Turma[]>([]);
   protected readonly nomesAlunos = computed(
@@ -42,6 +48,7 @@ export class Matriculas {
   protected readonly filtro = new FormGroup({
     por: new FormControl<FiltroMatriculas['por']>('alunos', { nonNullable: true }),
     id: new FormControl<number | null>(null, Validators.required),
+    status: new FormControl<StatusMatricula | ''>('', { nonNullable: true }),
   });
 
   protected readonly opcoesCarregadas = signal(false);
@@ -118,14 +125,22 @@ export class Matriculas {
       return;
     }
     this.filtro.markAllAsTouched();
-    const { por, id } = this.filtro.getRawValue();
+    const { por, id, status } = this.filtro.getRawValue();
     if (id !== null) {
-      await this.buscar({ por, id });
+      await this.buscar({ por, id, status }, 0);
     }
   }
 
+  protected async mudarPagina(direcao: -1 | 1) {
+    const atual = this.resultado();
+    if (!atual || this.ocupado() || (direcao < 0 ? atual.pagina === 0 : !atual.temProxima)) {
+      return;
+    }
+    await this.buscar(atual, atual.pagina + direcao);
+  }
+
   protected async criar() {
-    if (this.ocupado() || !this.opcoesCarregadas()) {
+    if (!this.podeEscrever() || this.ocupado() || !this.opcoesCarregadas()) {
       return;
     }
     this.criacao.markAllAsTouched();
@@ -157,7 +172,7 @@ export class Matriculas {
   }
 
   protected async alterar(acao: AcaoMatricula) {
-    if (this.ocupado()) {
+    if (!this.podeEscrever() || this.ocupado()) {
       return;
     }
     this.sucessoCriacao.set('');
@@ -179,13 +194,17 @@ export class Matriculas {
     }
   }
 
-  private async buscar(filtro: FiltroMatriculas) {
+  private async buscar(filtro: FiltroMatriculas, pagina: number) {
     this.buscando.set(true);
     this.erroConsulta.set('');
     try {
-      const matriculas = await this.api.consultar(filtro);
-      this.resultado.set({ ...filtro, matriculas });
-      const ultima = matriculas.find(({ id }) => id === this.ultima()?.id);
+      let resultado = await this.api.consultar(filtro, pagina);
+      if (pagina > 0 && !resultado.matriculas.length) {
+        pagina = 0;
+        resultado = await this.api.consultar(filtro, pagina);
+      }
+      this.resultado.set({ ...filtro, ...resultado, pagina });
+      const ultima = resultado.matriculas.find(({ id }) => id === this.ultima()?.id);
       if (ultima) {
         this.ultima.set(ultima);
       }
@@ -199,7 +218,7 @@ export class Matriculas {
   private async recarregarConsulta(matricula: MatriculaEntrada) {
     const consulta = this.resultado();
     if (consulta && pertenceA(matricula, consulta)) {
-      await this.buscar(consulta);
+      await this.buscar(consulta, consulta.pagina);
     }
   }
 
@@ -229,12 +248,12 @@ export class Matriculas {
       this.ultima.set(matricula);
     }
     this.resultado.update((atual) => {
-      if (!atual || !pertenceA(matricula, atual)) {
+      if (!atual || !atual.matriculas.some(({ id }) => id === matricula.id)) {
         return atual;
       }
-      const matriculas = atual.matriculas.some(({ id }) => id === matricula.id)
-        ? atual.matriculas.map((item) => (item.id === matricula.id ? matricula : item))
-        : [...atual.matriculas, matricula];
+      const matriculas = atual.matriculas
+        .map((item) => (item.id === matricula.id ? matricula : item))
+        .filter(({ status }) => !atual.status || status === atual.status);
       return { ...atual, matriculas };
     });
   }

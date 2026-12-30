@@ -6,7 +6,7 @@ export interface MatriculaEntrada {
   readonly turmaId: number;
 }
 
-type StatusMatricula = 'PENDENTE' | 'CONFIRMADA' | 'CANCELADA';
+export type StatusMatricula = 'PENDENTE' | 'CONFIRMADA' | 'CANCELADA';
 
 export interface Matricula extends MatriculaEntrada {
   readonly id: number;
@@ -22,6 +22,12 @@ export const statusMatricula: Record<StatusMatricula, string> = {
 export interface FiltroMatriculas {
   readonly por: 'alunos' | 'turmas';
   readonly id: number;
+  readonly status: StatusMatricula | '';
+}
+
+export interface PaginaMatriculas {
+  readonly matriculas: Matricula[];
+  readonly temProxima: boolean;
 }
 
 export interface AcaoMatricula {
@@ -37,8 +43,18 @@ export class MatriculasApi {
     return this.api.requisitar<Matricula>('POST', '/matriculas', dados);
   }
 
-  consultar({ por, id }: FiltroMatriculas) {
-    return this.api.requisitar<Matricula[]>('GET', `/${por}/${id}/matriculas`);
+  async consultar(
+    { por, id, status }: FiltroMatriculas,
+    pagina: number,
+  ): Promise<PaginaMatriculas> {
+    const resposta = await this.api.consultar<Matricula[]>(`/${por}/${id}/matriculas`, {
+      pagina,
+      ...(status ? { status } : {}),
+    });
+    return {
+      matriculas: resposta.body ?? [],
+      temProxima: resposta.headers.get('X-Tem-Proxima-Pagina') === 'true',
+    };
   }
 
   obter(id: number) {

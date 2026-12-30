@@ -18,10 +18,8 @@ import tools.jackson.databind.node.ObjectNode;
 
 import java.io.IOException;
 import java.net.URI;
-import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
-import java.time.Duration;
 import java.util.List;
 import java.util.Map;
 import java.util.stream.Stream;
@@ -46,10 +44,11 @@ class CadastrosApiTest {
     @LocalServerPort
     private int port;
 
-    private final HttpClient http = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(5)).build();
+    private SessaoTeste sessao;
 
     @BeforeEach
-    void limparCadastros() {
+    void preparar() throws IOException, InterruptedException {
+        sessao = SessaoTeste.gestor(port);
         jdbc.execute("""
                 truncate academico.matriculas, academico.turmas, academico.disciplinas,
                          academico.cursos, academico.alunos
@@ -58,7 +57,9 @@ class CadastrosApiTest {
 
     @AfterEach
     void fecharCliente() {
-        http.close();
+        if (sessao != null) {
+            sessao.close();
+        }
     }
 
     @Test
@@ -349,12 +350,11 @@ class CadastrosApiTest {
 
     private HttpResponse<String> enviar(String metodo, String caminho, String corpo)
             throws IOException, InterruptedException {
-        var requisicao = HttpRequest.newBuilder(URI.create("http://localhost:" + port + caminho))
-                .timeout(Duration.ofSeconds(10));
+        var requisicao = sessao.requisicao(caminho);
         if (corpo != null) {
             requisicao.header("Content-Type", "application/json");
         }
         var conteudo = corpo == null ? HttpRequest.BodyPublishers.noBody() : HttpRequest.BodyPublishers.ofString(corpo);
-        return http.send(requisicao.method(metodo, conteudo).build(), HttpResponse.BodyHandlers.ofString());
+        return sessao.enviar(requisicao.method(metodo, conteudo).build());
     }
 }

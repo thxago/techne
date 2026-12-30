@@ -2,6 +2,7 @@ import { Component, computed, ElementRef, inject, signal, viewChild } from '@ang
 import { FormControl, FormGroup, ReactiveFormsModule, Validators } from '@angular/forms';
 import { RouterLink } from '@angular/router';
 import { problemaApi, ProblemaApi, semErroNoCampo } from '../api/problema-api';
+import { Sessao } from '../sessao/sessao';
 import { erroDoCampo, textoObrigatorio } from '../shared/formulario';
 import {
   CadastrosApi,
@@ -23,6 +24,7 @@ const capacidadeMaxima = 2_147_483_647;
 })
 export class Cadastros {
   private readonly api = inject(CadastrosApi);
+  protected readonly podeEscrever = inject(Sessao).podeEscrever;
   protected readonly tipo = inject(TIPO_CADASTRO);
   protected readonly definicao = cadastros[this.tipo];
   protected readonly rotuloCampo = rotuloCampo;
@@ -132,7 +134,7 @@ export class Cadastros {
   }
 
   protected async salvar() {
-    if (this.ocupado() || !this.carregado()) {
+    if (!this.podeEscrever() || this.ocupado() || !this.carregado()) {
       return;
     }
     this.erro.set(null);
@@ -164,6 +166,7 @@ export class Cadastros {
 
   protected async excluir(registro: RegistroCadastro) {
     if (
+      !this.podeEscrever() ||
       this.ocupado() ||
       !window.confirm(
         `Excluir ${this.definicao.singular} "${this.celula(registro, this.definicao.campos[0])}"?`,

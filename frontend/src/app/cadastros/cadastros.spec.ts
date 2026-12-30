@@ -1,7 +1,9 @@
 import { provideHttpClient } from '@angular/common/http';
 import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
+import { signal } from '@angular/core';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { provideRouter } from '@angular/router';
+import { Sessao } from '../sessao/sessao';
 import { Cadastros } from './cadastros';
 import { TIPO_CADASTRO } from './definicoes';
 
@@ -18,6 +20,7 @@ describe('Cadastro de alunos', () => {
         provideHttpClient(),
         provideHttpClientTesting(),
         provideRouter([]),
+        { provide: Sessao, useValue: { podeEscrever: signal(true) } },
         { provide: TIPO_CADASTRO, useValue: 'alunos' },
       ],
     });

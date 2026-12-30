@@ -10,6 +10,7 @@ export class MatriculasLista {
   readonly alunos = input.required<ReadonlyMap<number, string>>();
   readonly turmas = input.required<ReadonlyMap<number, string>>();
   readonly bloqueada = input.required<boolean>();
+  readonly podeEscrever = input.required<boolean>();
   readonly tituloId = input.required<string>();
   readonly alterar = output<AcaoMatricula>();
   protected readonly statusMatricula = statusMatricula;

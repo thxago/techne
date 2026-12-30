@@ -24,6 +24,7 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.context.annotation.Import;
 import org.springframework.dao.DataAccessException;
+import org.springframework.data.domain.Pageable;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.transaction.IllegalTransactionStateException;
@@ -81,10 +82,10 @@ class AcademicoPersistenceTest {
         assertThat(pendente.getTurma().getDisciplina().getNome()).isEqualTo("Matematica");
         assertThat(pendente.getTurma().getDisciplina().getCurso().getNome()).isEqualTo("Engenharia");
         assertThat(turmas.findById(fechada.getId()).orElseThrow().getStatus()).isEqualTo(StatusTurma.FECHADA);
-        assertThat(matriculas.findAllByAlunoIdOrderByIdAsc(ana.getId()))
+        assertThat(matriculas.findByAlunoIdOrderByIdAsc(ana.getId(), Pageable.unpaged()))
                 .extracting(Matricula::getStatus)
                 .containsExactlyInAnyOrder(StatusMatricula.PENDENTE, StatusMatricula.CONFIRMADA);
-        assertThat(matriculas.findAllByTurmaIdOrderByIdAsc(turma.getId()))
+        assertThat(matriculas.findByTurmaIdOrderByIdAsc(turma.getId(), Pageable.unpaged()))
                 .extracting(Matricula::getStatus)
                 .containsExactlyInAnyOrder(
                         StatusMatricula.PENDENTE, StatusMatricula.CONFIRMADA, StatusMatricula.CANCELADA);
@@ -142,7 +143,8 @@ class AcademicoPersistenceTest {
 
     @Test
     void rejeitaAlunoSemEmail() {
-        verificaSqlState("23502", () -> jdbc.update("insert into academico.alunos (nome) values (?)", "Ana"));
+        verificaSqlState("23502", () ->
+                jdbc.update("insert into academico.alunos (nome, email) values (?, ?)", "Ana", null));
     }
 
     @Test

@@ -1,7 +1,9 @@
 import { provideHttpClient } from '@angular/common/http';
 import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
+import { signal } from '@angular/core';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { provideRouter } from '@angular/router';
+import { Sessao } from '../sessao/sessao';
 import { Matriculas } from './matriculas';
 import { Matricula } from './matriculas.api';
 
@@ -9,15 +11,22 @@ describe('Fluxo de matrículas', () => {
   let fixture: ComponentFixture<Matriculas>;
   let http: HttpTestingController;
   let pagina: HTMLElement;
+  const podeEscrever = signal(true);
   const pendente: Matricula = { id: 3, alunoId: 1, turmaId: 2, status: 'PENDENTE' };
   const confirmada: Matricula = { ...pendente, status: 'CONFIRMADA' };
   const cancelada: Matricula = { ...pendente, status: 'CANCELADA' };
-  const urlPorAluno = '/api/v1/alunos/1/matriculas';
-  const urlPorTurma = '/api/v1/turmas/2/matriculas';
+  const urlPorAluno = '/api/v1/alunos/1/matriculas?pagina=0';
+  const urlPorTurma = '/api/v1/turmas/2/matriculas?pagina=0';
 
   beforeEach(async () => {
+    podeEscrever.set(true);
     TestBed.configureTestingModule({
-      providers: [provideHttpClient(), provideHttpClientTesting(), provideRouter([])],
+      providers: [
+        provideHttpClient(),
+        provideHttpClientTesting(),
+        provideRouter([]),
+        { provide: Sessao, useValue: { podeEscrever } },
+      ],
     });
     http = TestBed.inject(HttpTestingController);
     fixture = TestBed.createComponent(Matriculas);
@@ -138,6 +147,57 @@ describe('Fluxo de matrículas', () => {
     expect(pagina.querySelector<HTMLSelectElement>('#nova-matricula-aluno')?.selectedIndex).toBe(1);
     expect(pagina.querySelector<HTMLSelectElement>('#nova-matricula-turma')?.selectedIndex).toBe(1);
     expect(pagina.querySelector('.sucesso')).toBeNull();
+  });
+
+  it('navega pelas páginas filtradas em modo consulta sem oferecer ações de escrita', async () => {
+    podeEscrever.set(false);
+    fixture.detectChanges();
+    selecionar('consulta-por', 1);
+    fixture.detectChanges();
+    selecionar('consulta-entidade');
+    selecionar('consulta-status', 1);
+    botao('Consultar').click();
+    const filtro = { headers: { 'X-Tem-Proxima-Pagina': 'true' } };
+    http.expectOne(`${urlPorTurma}&status=PENDENTE`).flush([pendente], filtro);
+    await renderizar(() => expect(botao('Próxima').disabled).toBe(false));
+    expect(pagina.querySelector('#titulo-criacao')).toBeNull();
+    expect(pagina.querySelector('[aria-label="Confirmar matrícula #3"]')).toBeNull();
+    expect(botao('Anterior').disabled).toBe(true);
+
+    botao('Próxima').click();
+    http
+      .expectOne('/api/v1/turmas/2/matriculas?pagina=1&status=PENDENTE')
+      .flush([{ ...pendente, id: 4 }], { headers: { 'X-Tem-Proxima-Pagina': 'false' } });
+    await renderizar(() => expect(pagina.querySelector('tbody th')?.textContent).toBe('#4'));
+    expect(pagina.textContent).toContain('Página 2');
+    expect(botao('Próxima').disabled).toBe(true);
+
+    botao('Anterior').click();
+    http.expectOne(`${urlPorTurma}&status=PENDENTE`).flush([pendente], filtro);
+    await renderizar(() => expect(pagina.querySelector('tbody th')?.textContent).toBe('#3'));
+    expect(pagina.textContent).toContain('Página 1');
+  });
+
+  it('reconsulta os pendentes e volta à primeira página quando a transição esvazia a última', async () => {
+    selecionar('consulta-entidade');
+    selecionar('consulta-status', 1);
+    botao('Consultar').click();
+    http
+      .expectOne(`${urlPorAluno}&status=PENDENTE`)
+      .flush([{ ...pendente, id: 2 }], { headers: { 'X-Tem-Proxima-Pagina': 'true' } });
+    await renderizar(() => expect(botao('Próxima').disabled).toBe(false));
+    botao('Próxima').click();
+    const paginaDois = '/api/v1/alunos/1/matriculas?pagina=1&status=PENDENTE';
+    http.expectOne(paginaDois).flush([pendente]);
+    await renderizar(() => expect(pagina.querySelector('tbody th')?.textContent).toBe('#3'));
+    botao('Confirmar matrícula #3').click();
+    http.expectOne({ method: 'POST', url: '/api/v1/matriculas/3/confirmacao' }).flush(confirmada);
+    (await vi.waitFor(() => http.expectOne(paginaDois))).flush([]);
+    (await vi.waitFor(() => http.expectOne(`${urlPorAluno}&status=PENDENTE`))).flush([
+      { ...pendente, id: 2 },
+    ]);
+    await renderizar(() => expect(pagina.querySelector('tbody th')?.textContent).toBe('#2'));
+    expect(pagina.textContent).toContain('Página 1');
   });
 
   function criar() {

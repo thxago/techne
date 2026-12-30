@@ -1,6 +1,6 @@
 <header class="titulo-pagina">
   <h1>Matrículas</h1>
-  <p>Inicie uma matrícula e consulte o vínculo por aluno ou turma.</p>
+  <p>Consulte os vínculos por aluno ou turma.</p>
 </header>
 
 @if (carregandoOpcoes()) {
@@ -13,76 +13,78 @@
   </button>
 }
 
-<div class="atalhos-inicio paineis-matricula">
-  <section class="painel" aria-labelledby="titulo-criacao">
-    <h2 id="titulo-criacao">Iniciar matrícula</h2>
-    <p>Uma matrícula pendente só ocupa vaga após ser confirmada.</p>
-    @if (opcoesCarregadas() && (!alunos().length || !turmas().length)) {
-      <p class="aviso">
-        Cadastre ao menos um <a routerLink="/alunos">aluno</a> e uma
-        <a routerLink="/turmas">turma</a> para iniciar.
-      </p>
-    }
-    @if (erroCriacao(); as falha) {
-      <p class="aviso erro" role="alert">{{ falha.mensagem }}</p>
-    }
-    @if (sucessoCriacao()) {
-      <p class="aviso sucesso" role="status">{{ sucessoCriacao() }}</p>
-    }
+<div [class.atalhos-inicio]="podeEscrever()" [class.paineis-matricula]="podeEscrever()">
+  @if (podeEscrever()) {
+    <section class="painel" aria-labelledby="titulo-criacao">
+      <h2 id="titulo-criacao">Iniciar matrícula</h2>
+      <p>Uma matrícula pendente só ocupa vaga após ser confirmada.</p>
+      @if (opcoesCarregadas() && (!alunos().length || !turmas().length)) {
+        <p class="aviso">
+          Cadastre ao menos um <a routerLink="/alunos">aluno</a> e uma
+          <a routerLink="/turmas">turma</a> para iniciar.
+        </p>
+      }
+      @if (erroCriacao(); as falha) {
+        <p class="aviso erro" role="alert">{{ falha.mensagem }}</p>
+      }
+      @if (sucessoCriacao()) {
+        <p class="aviso sucesso" role="status">{{ sucessoCriacao() }}</p>
+      }
 
-    <form [formGroup]="criacao" (ngSubmit)="criar()">
-      <fieldset [disabled]="ocupado() || !opcoesCarregadas()">
-        <legend class="visualmente-oculto">Aluno e turma da nova matrícula</legend>
-        @let erroAluno = erroCampoCriacao('alunoId');
-        @let erroTurma = erroCampoCriacao('turmaId');
-        <div class="campo">
-          <label for="nova-matricula-aluno">Aluno</label>
-          <select
-            id="nova-matricula-aluno"
-            formControlName="alunoId"
-            required
-            [attr.aria-invalid]="erroAluno ? 'true' : null"
-            [attr.aria-describedby]="erroAluno ? 'nova-matricula-aluno-erro' : null"
-            (change)="limparErroCriacao('alunoId')"
-          >
-            <option [ngValue]="null">Selecione um aluno</option>
-            @for (aluno of alunos(); track aluno.id) {
-              <option [ngValue]="aluno.id">{{ nomesAlunos().get(aluno.id) }}</option>
+      <form [formGroup]="criacao" (ngSubmit)="criar()">
+        <fieldset [disabled]="ocupado() || !opcoesCarregadas()">
+          <legend class="visualmente-oculto">Aluno e turma da nova matrícula</legend>
+          @let erroAluno = erroCampoCriacao('alunoId');
+          @let erroTurma = erroCampoCriacao('turmaId');
+          <div class="campo">
+            <label for="nova-matricula-aluno">Aluno</label>
+            <select
+              id="nova-matricula-aluno"
+              formControlName="alunoId"
+              required
+              [attr.aria-invalid]="erroAluno ? 'true' : null"
+              [attr.aria-describedby]="erroAluno ? 'nova-matricula-aluno-erro' : null"
+              (change)="limparErroCriacao('alunoId')"
+            >
+              <option [ngValue]="null">Selecione um aluno</option>
+              @for (aluno of alunos(); track aluno.id) {
+                <option [ngValue]="aluno.id">{{ nomesAlunos().get(aluno.id) }}</option>
+              }
+            </select>
+            @if (erroAluno) {
+              <span class="erro-campo" id="nova-matricula-aluno-erro">{{ erroAluno }}</span>
             }
-          </select>
-          @if (erroAluno) {
-            <span class="erro-campo" id="nova-matricula-aluno-erro">{{ erroAluno }}</span>
-          }
-        </div>
-        <div class="campo">
-          <label for="nova-matricula-turma">Turma</label>
-          <select
-            id="nova-matricula-turma"
-            formControlName="turmaId"
-            required
-            [attr.aria-invalid]="erroTurma ? 'true' : null"
-            [attr.aria-describedby]="erroTurma ? 'nova-matricula-turma-erro' : null"
-            (change)="limparErroCriacao('turmaId')"
-          >
-            <option [ngValue]="null">Selecione uma turma</option>
-            @for (turma of turmas(); track turma.id) {
-              <option [ngValue]="turma.id">{{ codigosTurmas().get(turma.id) }}</option>
+          </div>
+          <div class="campo">
+            <label for="nova-matricula-turma">Turma</label>
+            <select
+              id="nova-matricula-turma"
+              formControlName="turmaId"
+              required
+              [attr.aria-invalid]="erroTurma ? 'true' : null"
+              [attr.aria-describedby]="erroTurma ? 'nova-matricula-turma-erro' : null"
+              (change)="limparErroCriacao('turmaId')"
+            >
+              <option [ngValue]="null">Selecione uma turma</option>
+              @for (turma of turmas(); track turma.id) {
+                <option [ngValue]="turma.id">{{ codigosTurmas().get(turma.id) }}</option>
+              }
+            </select>
+            @if (erroTurma) {
+              <span class="erro-campo" id="nova-matricula-turma-erro">{{ erroTurma }}</span>
             }
-          </select>
-          @if (erroTurma) {
-            <span class="erro-campo" id="nova-matricula-turma-erro">{{ erroTurma }}</span>
-          }
-        </div>
-        <button type="submit" [disabled]="!alunos().length || !turmas().length">
-          Criar matrícula
-        </button>
-      </fieldset>
-    </form>
-  </section>
+          </div>
+          <button type="submit" [disabled]="!alunos().length || !turmas().length">
+            Criar matrícula
+          </button>
+        </fieldset>
+      </form>
+    </section>
+  }
 
   <section class="painel" aria-labelledby="titulo-consulta">
     <h2 id="titulo-consulta">Consultar matrículas</h2>
-    <p>Veja todos os estados e execute as ações disponíveis em cada matrícula.</p>
+    <p>Veja todos os estados ou filtre por um estado específico.</p>
     <form [formGroup]="filtro" (ngSubmit)="consultar()">
       <fieldset [disabled]="ocupado() || !opcoesCarregadas()">
         <legend class="visualmente-oculto">Filtros da consulta de matrículas</legend>
@@ -128,6 +130,15 @@
             {{ porAluno ? 'Nenhum aluno cadastrado.' : 'Nenhuma turma cadastrada.' }}
           </p>
         }
+        <div class="campo">
+          <label for="consulta-status">Estado da matrícula</label>
+          <select id="consulta-status" formControlName="status">
+            <option value="">Todos os estados</option>
+            @for (estado of estados; track estado[0]) {
+              <option [value]="estado[0]">{{ estado[1] }}</option>
+            }
+          </select>
+        </div>
         <button type="submit" class="secundario-botao">Consultar</button>
       </fieldset>
     </form>
@@ -168,11 +179,15 @@
       [alunos]="nomesAlunos()"
       [turmas]="codigosTurmas()"
       [bloqueada]="ocupado()"
+      [podeEscrever]="podeEscrever()"
       (alterar)="alterar($event)"
     />
   }
   @if (resultado(); as consulta) {
     <h3 id="titulo-resultado-consulta">{{ tituloConsulta(consulta) }}</h3>
+    @if (consulta.status) {
+      <p class="secundario">Estado: {{ estadosMatricula[consulta.status] }}</p>
+    }
     @if (consulta.matriculas.length) {
       <app-matriculas-lista
         tituloId="titulo-resultado-consulta"
@@ -180,11 +195,31 @@
         [alunos]="nomesAlunos()"
         [turmas]="codigosTurmas()"
         [bloqueada]="ocupado()"
+        [podeEscrever]="podeEscrever()"
         (alterar)="alterar($event)"
       />
     } @else if (!buscando() && !erroConsulta()) {
       <p class="secundario" role="status">Nenhuma matrícula encontrada.</p>
     }
+    <div class="acoes" role="group" aria-label="Paginação das matrículas">
+      <button
+        type="button"
+        class="secundario-botao"
+        [disabled]="ocupado() || consulta.pagina === 0"
+        (click)="mudarPagina(-1)"
+      >
+        Anterior
+      </button>
+      <span aria-live="polite">Página {{ consulta.pagina + 1 }}</span>
+      <button
+        type="button"
+        class="secundario-botao"
+        [disabled]="ocupado() || !consulta.temProxima"
+        (click)="mudarPagina(1)"
+      >
+        Próxima
+      </button>
+    </div>
   } @else if (!buscando() && !erroConsulta()) {
     <p class="secundario">Selecione um aluno ou uma turma para consultar.</p>
   }

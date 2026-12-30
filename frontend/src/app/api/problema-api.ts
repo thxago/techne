@@ -50,6 +50,12 @@ export function semErroNoCampo(problema: ProblemaApi | null, campo: string): Pro
 
 function explicarConflito(codigo: unknown): string | undefined {
   switch (codigo) {
+    case 'AUTENTICACAO_NECESSARIA':
+      return 'Entre para acessar a secretaria.';
+    case 'CREDENCIAIS_INVALIDAS':
+      return 'Usuário ou senha inválidos.';
+    case 'ACESSO_NEGADO':
+      return 'A operação não é permitida para esta sessão. Verifique seu acesso.';
     case 'TURMA_FECHADA':
       return 'A turma está fechada. Reabra a turma antes de matricular ou confirmar.';
     case 'MATRICULA_DUPLICADA':

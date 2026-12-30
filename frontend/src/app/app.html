@@ -2,23 +2,34 @@
 <header class="cabecalho">
   <div class="cabecalho-interior">
     <span class="marca">Secretaria acadêmica</span>
-    <nav aria-label="Navegação principal">
-      <ul>
-        @for (link of links; track link.caminho) {
-          <li>
-            <a
-              [routerLink]="link.caminho"
-              routerLinkActive="ativo"
-              [routerLinkActiveOptions]="{ exact: true }"
-              ariaCurrentWhenActive="page"
-              >{{ link.rotulo }}</a
-            >
-          </li>
-        }
-      </ul>
-    </nav>
+    @if (sessao.atual(); as usuario) {
+      <nav aria-label="Navegação principal">
+        <ul>
+          @for (link of links; track link.caminho) {
+            <li>
+              <a
+                [routerLink]="link.caminho"
+                routerLinkActive="ativo"
+                [routerLinkActiveOptions]="{ exact: true }"
+                ariaCurrentWhenActive="page"
+                >{{ link.rotulo }}</a
+              >
+            </li>
+          }
+        </ul>
+      </nav>
+      <div class="acoes">
+        <span>{{ usuario.papel === 'GESTOR' ? 'Gestor' : 'Somente consulta' }}</span>
+        <button type="button" class="secundario-botao" [disabled]="saindo()" (click)="sair()">
+          Sair
+        </button>
+      </div>
+    }
   </div>
 </header>
 <main #conteudo id="conteudo" tabindex="-1">
+  @if (erroSaida()) {
+    <p class="aviso erro" role="alert">{{ erroSaida() }}</p>
+  }
   <router-outlet />
 </main>

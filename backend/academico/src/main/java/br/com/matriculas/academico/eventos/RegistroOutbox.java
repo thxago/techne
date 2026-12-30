@@ -28,10 +28,12 @@ public class RegistroOutbox {
     private final OutboxRepository outbox;
     private final JsonMapper json;
     private final Counter confirmacoes;
+    private final RastreamentoOutbox rastreamento;
 
-    public RegistroOutbox(OutboxRepository outbox, JsonMapper json, MeterRegistry metricas) {
+    RegistroOutbox(OutboxRepository outbox, JsonMapper json, MeterRegistry metricas, RastreamentoOutbox rastreamento) {
         this.outbox = outbox;
         this.json = json;
+        this.rastreamento = rastreamento;
         this.confirmacoes = Counter.builder("matriculas.confirmacoes")
                 .description("Transicoes efetivas para CONFIRMADA com commit").register(metricas);
     }
@@ -45,7 +47,8 @@ public class RegistroOutbox {
         var evento = new EventoMatriculaV1(eventId, tipo.eventType(), 1, Instant.now().toString(),
                 matricula.getId(), matricula.getAluno().getId(), matricula.getTurma().getId(),
                 matricula.getStatus(), correlationId);
-        outbox.inserir(eventId, correlationId, tipo.routingKey(), json.writeValueAsString(evento));
+        outbox.inserir(eventId, correlationId, tipo.routingKey(), json.writeValueAsString(evento),
+                rastreamento.capturarPai());
         TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
             @Override
             public void afterCommit() {

@@ -1,0 +1,15 @@
+services:
+  backend:
+    environment:
+      SPRING_PROFILES_INCLUDE: tracing
+      MANAGEMENT_OPENTELEMETRY_TRACING_EXPORT_OTLP_ENDPOINT: http://jaeger:4318/v1/traces
+
+  jaeger:
+    image: jaegertracing/jaeger:2.23.0@sha256:3823829974ccfc2485d2e48b165579091f32295022ae80ca49704e2f4834116e
+    command: ["--config", "/etc/jaeger/matriculas.yaml"]
+    volumes:
+      - ./observabilidade/jaeger.yaml:/etc/jaeger/matriculas.yaml:ro
+    ports:
+      - "127.0.0.1:${JAEGER_PORT:-16686}:16686"
+    networks:
+      - web

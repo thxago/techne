@@ -1,6 +1,7 @@
 package br.com.matriculas.academico.application;
 
 import br.com.matriculas.academico.domain.Matricula;
+import br.com.matriculas.academico.domain.StatusMatricula;
 import br.com.matriculas.academico.domain.RegraMatriculaException;
 import br.com.matriculas.academico.domain.Turma;
 import br.com.matriculas.academico.dto.MatriculaDto;
@@ -9,11 +10,12 @@ import br.com.matriculas.academico.persistence.AlunoRepository;
 import br.com.matriculas.academico.persistence.MatriculaRepository;
 import br.com.matriculas.academico.persistence.TurmaRepository;
 import org.springframework.dao.DataIntegrityViolationException;
+import org.springframework.data.domain.Pageable;
+import org.springframework.data.domain.Slice;
+import org.jspecify.annotations.Nullable;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Isolation;
 import org.springframework.transaction.annotation.Transactional;
-
-import java.util.List;
 
 import static br.com.matriculas.academico.domain.RegraMatriculaException.Motivo.MATRICULA_DUPLICADA;
 import static br.com.matriculas.academico.eventos.TipoEventoMatricula.CANCELADA;
@@ -60,18 +62,22 @@ public class MatriculaService {
         return MatriculaDto.Saida.de(encontrar(id));
     }
 
-    public List<MatriculaDto.Saida> listarPorAluno(long alunoId) {
+    public Slice<MatriculaDto.Saida> listarPorAluno(long alunoId, @Nullable StatusMatricula status, Pageable pagina) {
         if (!alunos.existsById(alunoId)) {
             throw new RecursoNaoEncontradoException("Aluno", alunoId);
         }
-        return matriculas.findAllByAlunoIdOrderByIdAsc(alunoId).stream().map(MatriculaDto.Saida::de).toList();
+        var consulta = status == null ? matriculas.findByAlunoIdOrderByIdAsc(alunoId, pagina)
+                : matriculas.findByAlunoIdAndStatusOrderByIdAsc(alunoId, status, pagina);
+        return consulta.map(MatriculaDto.Saida::de);
     }
 
-    public List<MatriculaDto.Saida> listarPorTurma(long turmaId) {
+    public Slice<MatriculaDto.Saida> listarPorTurma(long turmaId, @Nullable StatusMatricula status, Pageable pagina) {
         if (!turmas.existsById(turmaId)) {
             throw new RecursoNaoEncontradoException("Turma", turmaId);
         }
-        return matriculas.findAllByTurmaIdOrderByIdAsc(turmaId).stream().map(MatriculaDto.Saida::de).toList();
+        var consulta = status == null ? matriculas.findByTurmaIdOrderByIdAsc(turmaId, pagina)
+                : matriculas.findByTurmaIdAndStatusOrderByIdAsc(turmaId, status, pagina);
+        return consulta.map(MatriculaDto.Saida::de);
     }
 
     @Transactional(isolation = Isolation.READ_COMMITTED)

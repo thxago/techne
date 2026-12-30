@@ -12,6 +12,12 @@ import br.com.matriculas.academico.dto.DisciplinaDto;
 import br.com.matriculas.academico.dto.MatriculaDto;
 import br.com.matriculas.academico.dto.TurmaDto;
 import com.rabbitmq.client.Channel;
+import io.opentelemetry.api.trace.SpanKind;
+import io.opentelemetry.context.Context;
+import io.opentelemetry.sdk.trace.ReadWriteSpan;
+import io.opentelemetry.sdk.trace.ReadableSpan;
+import io.opentelemetry.sdk.trace.SpanProcessor;
+import io.opentelemetry.sdk.trace.data.SpanData;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -61,13 +67,15 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Objects;
 import java.util.UUID;
+import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.TimeUnit;
 import java.util.function.BooleanSupplier;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT,
-        properties = "matriculas.outbox.intervalo=100ms")
+        properties = {"matriculas.outbox.intervalo=100ms", "management.tracing.export.enabled=true",
+                "management.tracing.export.otlp.enabled=false", "management.tracing.sampling.probability=1.0"})
 @Import({PostgresTestConfiguration.class, MensageriaMatriculasTest.RabbitConfiguration.class})
 @ExtendWith(OutputCaptureExtension.class)
 class MensageriaMatriculasTest {
@@ -102,6 +110,8 @@ class MensageriaMatriculasTest {
     private TurmaService turmas;
     @Autowired
     private MatriculaService matriculas;
+    @Autowired
+    private CapturaDeSpans tracing;
     @LocalServerPort
     private int port;
 
@@ -109,16 +119,16 @@ class MensageriaMatriculasTest {
     void publicaOsTresEventosPersistentesERegistraCadaTransicaoUmaVez(CapturedOutput saida) throws Exception {
         var sonda = observarPublicacoes();
         var correlationId = "matricula-" + UUID.randomUUID();
-        try (var http = HttpClient.newHttpClient()) {
-            var resposta = criarPelaApi(http, cadastrarVinculos(), correlationId);
+        try (var sessao = SessaoTeste.gestor(port)) {
+            var resposta = criarPelaApi(sessao, cadastrarVinculos(), correlationId);
             assertThat(resposta.statusCode()).as(resposta.body()).isEqualTo(201);
             assertThat(resposta.headers().firstValue(CORRELACAO)).contains(correlationId);
             long matriculaId = json.readTree(resposta.body()).path("id").asLong();
             String matricula = "/api/v1/matriculas/" + matriculaId;
             for (var acao : new String[]{"confirmacao", "confirmacao", "cancelamento", "cancelamento"}) {
-                var requisicao = requisicao(matricula + "/" + acao).header(CORRELACAO, correlationId)
+                var requisicao = sessao.requisicao(matricula + "/" + acao).header(CORRELACAO, correlationId)
                         .POST(HttpRequest.BodyPublishers.noBody()).build();
-                assertThat(enviar(http, requisicao).statusCode()).isEqualTo(200);
+                assertThat(sessao.enviar(requisicao).statusCode()).isEqualTo(200);
             }
 
             var tipos = new ArrayList<String>();
@@ -176,6 +186,44 @@ class MensageriaMatriculasTest {
             assertThat(rabbit.receive(sonda, 300)).isNull();
         } finally {
             admin.deleteQueue(sonda);
+        }
+    }
+
+    @Test
+    void ligaHttpPublicacaoEConsumoNoMesmoTraceSemDadosDaRequisicao() throws Exception {
+        var traceId = UUID.randomUUID().toString().replace("-", "");
+        var paiExterno = "1234567890abcdef";
+        var vinculos = cadastrarVinculos();
+        try (var sessao = SessaoTeste.gestor(port)) {
+            var resposta = sessao.enviar(sessao.requisicao("/api/v1/matriculas?ignorado=ana%40example.test")
+                    .header("traceparent", "00-" + traceId + "-" + paiExterno + "-01")
+                    .header("baggage", "email=ana%40example.test")
+                    .header("Content-Type", "application/json")
+                    .POST(HttpRequest.BodyPublishers.ofString(json.writeValueAsString(vinculos))).build());
+            assertThat(resposta.statusCode()).as(resposta.body()).isEqualTo(201);
+            long id = json.readTree(resposta.body()).path("id").asLong();
+            aguardar("trilha e historico auditado", () -> tracing.doTrace(traceId).size() >= 3
+                    && totalHistorico(id) == 1);
+
+            var trilha = tracing.doTrace(traceId);
+            var http = trilha.stream().filter(span -> span.getKind() == SpanKind.SERVER).findFirst().orElseThrow();
+            var envio = trilha.stream().filter(span -> span.getName().equals("matriculas.publicar"))
+                    .findFirst().orElseThrow();
+            var consumo = trilha.stream().filter(span -> span.getName().equals("matriculas.consumir"))
+                    .findFirst().orElseThrow();
+            assertThat(http.getParentSpanId()).isEqualTo(paiExterno);
+            assertThat(envio.getKind()).isEqualTo(SpanKind.PRODUCER);
+            assertThat(envio.getParentSpanId()).isEqualTo(http.getSpanId());
+            assertThat(consumo.getKind()).isEqualTo(SpanKind.CONSUMER);
+            assertThat(consumo.getParentSpanId()).isEqualTo(envio.getSpanId());
+            assertThat(jdbc.queryForObject("""
+                    select traceparent from academico.outbox_matriculas where payload ->> 'matriculaId' = ?
+                    """, String.class, Long.toString(id))).isEqualTo("00-" + traceId + "-" + http.getSpanId() + "-01");
+            assertThat(trilha).allSatisfy(span -> {
+                assertThat(span.getName()).doesNotContain("ignorado", "ana");
+                assertThat(span.getAttributes().toString())
+                        .doesNotContain("example.test", "ignorado", "http.url", "cookie", "baggage", "alunoId");
+            });
         }
     }
 
@@ -255,7 +303,8 @@ class MensageriaMatriculasTest {
     @Test
     void apiPersisteComBrokerIndisponivelEEntregaAposRestabelecer() throws Exception {
         var vinculos = cadastrarVinculos();
-        try (var http = HttpClient.newHttpClient()) {
+        try (var sessao = SessaoTeste.gestor(port)) {
+            var http = sessao.http();
             double falhasAntes = medida(http, FALHAS + "?tag=etapa:publicacao", "COUNT");
             double pendentesAntes = medida(http, PENDENTES, "VALUE");
             long matriculaId;
@@ -269,7 +318,7 @@ class MensageriaMatriculasTest {
                 assertThat(buscar(http, "/actuator/health/liveness", 200).path("status").asString()).isEqualTo("UP");
                 assertThat(buscar(http, "/actuator/health/readiness", 200).path("status").asString()).isEqualTo("UP");
 
-                var resposta = criarPelaApi(http, vinculos, "queda-teste-" + UUID.randomUUID());
+                var resposta = criarPelaApi(sessao, vinculos, "queda-teste-" + UUID.randomUUID());
                 assertThat(resposta.statusCode()).as(resposta.body()).isEqualTo(201);
                 matriculaId = json.readTree(resposta.body()).path("id").asLong();
                 aguardar("falha por broker indisponivel", () -> erroPendente(matriculaId, "FALHA_ENVIO")
@@ -427,9 +476,9 @@ class MensageriaMatriculasTest {
         assertThat(executado.getExitCode()).as(executado.getStderr()).isZero();
     }
 
-    private HttpResponse<String> criarPelaApi(HttpClient http, MatriculaDto.Entrada entrada, String correlationId)
+    private HttpResponse<String> criarPelaApi(SessaoTeste sessao, MatriculaDto.Entrada entrada, String correlationId)
             throws IOException, InterruptedException {
-        return enviar(http, requisicao("/api/v1/matriculas").header("Content-Type", "application/json")
+        return sessao.enviar(sessao.requisicao("/api/v1/matriculas").header("Content-Type", "application/json")
                 .header(CORRELACAO, correlationId)
                 .POST(HttpRequest.BodyPublishers.ofString(json.writeValueAsString(entrada))).build());
     }
@@ -586,12 +635,46 @@ class MensageriaMatriculasTest {
     static class RabbitConfiguration {
 
         @Bean
+        CapturaDeSpans capturaDeSpans() {
+            return new CapturaDeSpans();
+        }
+
+        @Bean
         @ServiceConnection
         RabbitMQContainer rabbitmq() {
             var container = new RabbitMQContainer("rabbitmq:4.3.8-management");
+            container.withStartupTimeout(Duration.ofMinutes(2));
             container.addEnv("RABBITMQ_SERVER_ADDITIONAL_ERL_ARGS", "+S 2:2 +A 4");
             container.addEnv("RABBITMQ_CTL_ERL_ARGS", "+S 2:2");
             return container;
+        }
+    }
+
+    private static final class CapturaDeSpans implements SpanProcessor {
+
+        private final List<SpanData> finalizados = new CopyOnWriteArrayList<>();
+
+        List<SpanData> doTrace(String traceId) {
+            return finalizados.stream().filter(span -> span.getTraceId().equals(traceId)).toList();
+        }
+
+        @Override
+        public void onStart(Context pai, ReadWriteSpan span) {
+        }
+
+        @Override
+        public boolean isStartRequired() {
+            return false;
+        }
+
+        @Override
+        public void onEnd(ReadableSpan span) {
+            finalizados.add(span.toSpanData());
+        }
+
+        @Override
+        public boolean isEndRequired() {
+            return true;
         }
     }
 }

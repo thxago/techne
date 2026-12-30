@@ -5,6 +5,7 @@ import br.com.matriculas.academico.domain.StatusMatricula;
 import jakarta.persistence.EntityManager;
 import jakarta.persistence.PersistenceContext;
 import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
@@ -20,8 +21,6 @@ import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
 
 import java.io.IOException;
-import java.net.URI;
-import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.time.Duration;
@@ -56,11 +55,18 @@ class MatriculasApiTest {
     @LocalServerPort
     private int port;
 
-    private final HttpClient http = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(5)).build();
+    private SessaoTeste sessao;
+
+    @BeforeEach
+    void entrar() throws IOException, InterruptedException {
+        sessao = SessaoTeste.gestor(port);
+    }
 
     @AfterEach
     void fecharCliente() {
-        http.close();
+        if (sessao != null) {
+            sessao.close();
+        }
     }
 
     @Test
@@ -150,6 +156,48 @@ class MatriculasApiTest {
         assertThat(medida(caminhoConflitos, "COUNT")).isEqualTo(conflitosAntes + 1);
         assertThat(medida(caminhoHttp, "COUNT")).isEqualTo(requisicoesAntes + 1);
         assertThat(medida(caminhoHttp, "TOTAL_TIME")).isGreaterThan(latenciaAntes);
+    }
+
+    @Test
+    void paginaPorTurmaEmOrdemEstavelSemDuplicarNemTrazerOutrosEstados() throws Exception {
+        long turma = id(cadastrarTurma(1));
+        long primeira = criarMatricula(cadastrarAluno("Ana"), turma);
+        long cancelada = criarMatricula(cadastrarAluno("Bia"), turma);
+        cancelar(cancelada);
+        long segunda = criarMatricula(cadastrarAluno("Caio"), turma);
+        long terceira = criarMatricula(cadastrarAluno("Dani"), turma);
+        var caminho = TURMAS + "/" + turma + "/matriculas?tamanho=2&status=PENDENTE&pagina=";
+
+        var anterior = enviar(requisicao("GET", caminho + "0", null));
+        var seguinte = enviar(requisicao("GET", caminho + "1", null));
+        assertThat(json(anterior, 200)).extracting(MatriculasApiTest::id).containsExactly(primeira, segunda);
+        assertThat(anterior.headers().firstValue("X-Tem-Proxima-Pagina")).contains("true");
+        assertThat(json(seguinte, 200)).extracting(MatriculasApiTest::id).containsExactly(terceira);
+        assertThat(seguinte.headers().firstValue("X-Tem-Proxima-Pagina")).contains("false");
+        assertThat(buscar(caminho + "2")).isEmpty();
+    }
+
+    @Test
+    void paginaPorAlunoERejeitaParametrosForaDoContrato() throws Exception {
+        long aluno = cadastrarAluno("Ana");
+        long turma = id(cadastrarTurma(1));
+        long confirmada = criarMatricula(aluno, turma);
+        confirmar(confirmada);
+        long pendente = criarMatricula(aluno, id(cadastrarTurma(1)));
+        var caminho = ALUNOS + "/" + aluno + "/matriculas";
+
+        assertThat(buscar(caminho + "?tamanho=1&pagina=0")).extracting(MatriculasApiTest::id)
+                .containsExactly(confirmada);
+        assertThat(buscar(caminho + "?tamanho=1&pagina=1")).extracting(MatriculasApiTest::id)
+                .containsExactly(pendente);
+        assertThat(buscar(caminho + "?status=CONFIRMADA")).extracting(MatriculasApiTest::id)
+                .containsExactly(confirmada);
+        for (var invalido : List.of("status=INVALIDA", "pagina=-1", "pagina=100001", "tamanho=0", "tamanho=101")) {
+            var resposta = problema(enviar(requisicao("GET", caminho + "?" + invalido, null)),
+                    400, "ENTRADA_INVALIDA");
+            assertThat(resposta.path("fieldErrors")).extracting(erro -> erro.path("field").asString())
+                    .containsExactly(invalido.substring(0, invalido.indexOf('=')));
+        }
     }
 
     @Test
@@ -311,9 +359,18 @@ class MatriculasApiTest {
         conflitoDocumentado(confirmacao, "Turma fechada", "TURMA_FECHADA");
         conflitoDocumentado(confirmacao, "Matricula cancelada", "TRANSICAO_INVALIDA");
         for (var caminho : List.of(ALUNOS, TURMAS)) {
-            assertThat(caminhos.path(caminho + "/{id}/matriculas")
-                    .at("/get/responses/200/content/application~1json/schema/items/$ref").asString())
+            var consulta = caminhos.path(caminho + "/{id}/matriculas").path("get");
+            assertThat(consulta.at("/responses/200/content/application~1json/schema/items/$ref").asString())
                     .endsWith("/MatriculaSaida");
+            assertThat(consulta.at("/responses/200/headers/X-Tem-Proxima-Pagina/schema/type").asString())
+                    .isEqualTo("boolean");
+            assertThat(consulta.path("parameters")).anySatisfy(p -> {
+                assertThat(p.path("name").asString()).isEqualTo("tamanho");
+                assertThat(p.at("/schema/maximum").asInt()).isEqualTo(100);
+                assertThat(p.at("/schema/default").asInt()).isEqualTo(20);
+            });
+            assertThat(consulta.path("parameters")).extracting(p -> p.path("name").asString())
+                    .contains("pagina", "status");
         }
         assertThat(spec.at("/components/schemas/MatriculaSaida/properties/status/enum"))
                 .extracting(JsonNode::asString).containsExactlyInAnyOrder("PENDENTE", "CONFIRMADA", "CANCELADA");
@@ -362,7 +419,7 @@ class MatriculasApiTest {
     }
 
     private CompletableFuture<HttpResponse<String>> iniciar(HttpRequest requisicao) {
-        return http.sendAsync(requisicao, HttpResponse.BodyHandlers.ofString());
+        return sessao.iniciar(requisicao);
     }
 
     private static HttpResponse<String> aguardar(CompletableFuture<HttpResponse<String>> resposta) throws Exception {
@@ -477,8 +534,7 @@ class MatriculasApiTest {
     }
 
     private HttpRequest requisicao(String metodo, String caminho, Map<String, ?> corpo) {
-        var requisicao = HttpRequest.newBuilder(URI.create("http://localhost:" + port + caminho))
-                .timeout(Duration.ofSeconds(20));
+        var requisicao = sessao.requisicao(caminho);
         var conteudo = HttpRequest.BodyPublishers.noBody();
         if (corpo != null) {
             requisicao.header("Content-Type", "application/json");
@@ -488,6 +544,6 @@ class MatriculasApiTest {
     }
 
     private HttpResponse<String> enviar(HttpRequest requisicao) throws IOException, InterruptedException {
-        return http.send(requisicao, HttpResponse.BodyHandlers.ofString());
+        return sessao.enviar(requisicao);
     }
 }

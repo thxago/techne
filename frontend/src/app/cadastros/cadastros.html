@@ -1,6 +1,12 @@
 <header class="titulo-pagina">
   <h1>{{ definicao.titulo }}</h1>
-  <p>Cadastre, edite ou exclua registros acadêmicos.</p>
+  <p>
+    {{
+      podeEscrever()
+        ? 'Cadastre, edite ou exclua registros acadêmicos.'
+        : 'Consulte os registros acadêmicos.'
+    }}
+  </p>
 </header>
 
 @if (erro(); as falha) {
@@ -13,106 +19,108 @@
   <p role="status">Aguarde, processando o cadastro…</p>
 }
 
-<div class="paineis-cadastro">
-  <section class="painel" aria-labelledby="titulo-formulario">
-    <h2 id="titulo-formulario">
-      {{ edicao() === null ? 'Cadastrar' : 'Editar' }} {{ definicao.singular }}
-      @if (edicao(); as id) {
-        <span class="secundario">#{{ id }}</span>
+<div [class.paineis-cadastro]="podeEscrever()">
+  @if (podeEscrever()) {
+    <section class="painel" aria-labelledby="titulo-formulario">
+      <h2 id="titulo-formulario">
+        {{ edicao() === null ? 'Cadastrar' : 'Editar' }} {{ definicao.singular }}
+        @if (edicao(); as id) {
+          <span class="secundario">#{{ id }}</span>
+        }
+      </h2>
+      @if (definicao.relacao; as relacao) {
+        @if (carregado() && !opcoes().length) {
+          <p class="aviso">
+            Cadastre primeiro o vínculo em
+            <a [routerLink]="['/', relacao]">{{ cadastros[relacao].titulo }}</a
+            >.
+          </p>
+        }
       }
-    </h2>
-    @if (definicao.relacao; as relacao) {
-      @if (carregado() && !opcoes().length) {
-        <p class="aviso">
-          Cadastre primeiro o vínculo em
-          <a [routerLink]="['/', relacao]">{{ cadastros[relacao].titulo }}</a
-          >.
-        </p>
-      }
-    }
 
-    <form [formGroup]="formulario" (ngSubmit)="salvar()">
-      <fieldset #camposFormulario [disabled]="ocupado() || !carregado()">
-        <legend class="visualmente-oculto">Dados de {{ definicao.singular }}</legend>
-        @for (campo of definicao.campos; track campo) {
-          @let id = 'cadastro-' + campo;
-          @let erro = erroCampo(campo);
-          <div class="campo">
-            <label [for]="id">{{ rotuloCampo[campo] }}</label>
-            @if (campo === 'cursoId' || campo === 'disciplinaId') {
-              <select
-                [id]="id"
-                [formControlName]="campo"
-                required
-                [attr.aria-invalid]="erro ? 'true' : null"
-                [attr.aria-describedby]="erro ? id + '-erro' : null"
-                (change)="limparErroCampo(campo)"
-              >
-                <option [ngValue]="null">
-                  {{ campo === 'cursoId' ? 'Selecione um curso' : 'Selecione uma disciplina' }}
-                </option>
-                @for (opcao of opcoes(); track opcao.id) {
-                  <option [ngValue]="opcao.id">{{ opcao.nome }} (#{{ opcao.id }})</option>
-                }
-              </select>
-            } @else if (campo === 'status') {
-              <select
-                [id]="id"
-                formControlName="status"
-                [attr.aria-invalid]="erro ? 'true' : null"
-                [attr.aria-describedby]="erro ? id + '-erro' : null"
-                (change)="limparErroCampo(campo)"
-              >
-                @for (estado of estadosTurma; track estado[0]) {
-                  <option [value]="estado[0]">{{ estado[1] }}</option>
-                }
-              </select>
-            } @else if (campo === 'capacidade') {
-              <input
-                [id]="id"
-                type="number"
-                formControlName="capacidade"
-                required
-                min="1"
-                [max]="capacidadeMaxima"
-                step="1"
-                [attr.aria-invalid]="erro ? 'true' : null"
-                [attr.aria-describedby]="erro ? id + '-erro' : null"
-                (input)="limparErroCampo(campo)"
-              />
-            } @else {
-              <input
-                [id]="id"
-                [type]="campo === 'email' ? 'email' : 'text'"
-                [formControlName]="campo"
-                required
-                [maxLength]="limitesTexto[campo]"
-                [attr.autocomplete]="
-                  campo === 'email' ? 'email' : tipo === 'alunos' ? 'name' : null
-                "
-                [attr.aria-invalid]="erro ? 'true' : null"
-                [attr.aria-describedby]="erro ? id + '-erro' : null"
-                (input)="limparErroCampo(campo)"
-              />
-            }
-            @if (erro) {
-              <span class="erro-campo" [id]="id + '-erro'">{{ erro }}</span>
+      <form [formGroup]="formulario" (ngSubmit)="salvar()">
+        <fieldset #camposFormulario [disabled]="ocupado() || !carregado()">
+          <legend class="visualmente-oculto">Dados de {{ definicao.singular }}</legend>
+          @for (campo of definicao.campos; track campo) {
+            @let id = 'cadastro-' + campo;
+            @let erro = erroCampo(campo);
+            <div class="campo">
+              <label [for]="id">{{ rotuloCampo[campo] }}</label>
+              @if (campo === 'cursoId' || campo === 'disciplinaId') {
+                <select
+                  [id]="id"
+                  [formControlName]="campo"
+                  required
+                  [attr.aria-invalid]="erro ? 'true' : null"
+                  [attr.aria-describedby]="erro ? id + '-erro' : null"
+                  (change)="limparErroCampo(campo)"
+                >
+                  <option [ngValue]="null">
+                    {{ campo === 'cursoId' ? 'Selecione um curso' : 'Selecione uma disciplina' }}
+                  </option>
+                  @for (opcao of opcoes(); track opcao.id) {
+                    <option [ngValue]="opcao.id">{{ opcao.nome }} (#{{ opcao.id }})</option>
+                  }
+                </select>
+              } @else if (campo === 'status') {
+                <select
+                  [id]="id"
+                  formControlName="status"
+                  [attr.aria-invalid]="erro ? 'true' : null"
+                  [attr.aria-describedby]="erro ? id + '-erro' : null"
+                  (change)="limparErroCampo(campo)"
+                >
+                  @for (estado of estadosTurma; track estado[0]) {
+                    <option [value]="estado[0]">{{ estado[1] }}</option>
+                  }
+                </select>
+              } @else if (campo === 'capacidade') {
+                <input
+                  [id]="id"
+                  type="number"
+                  formControlName="capacidade"
+                  required
+                  min="1"
+                  [max]="capacidadeMaxima"
+                  step="1"
+                  [attr.aria-invalid]="erro ? 'true' : null"
+                  [attr.aria-describedby]="erro ? id + '-erro' : null"
+                  (input)="limparErroCampo(campo)"
+                />
+              } @else {
+                <input
+                  [id]="id"
+                  [type]="campo === 'email' ? 'email' : 'text'"
+                  [formControlName]="campo"
+                  required
+                  [maxLength]="limitesTexto[campo]"
+                  [attr.autocomplete]="
+                    campo === 'email' ? 'email' : tipo === 'alunos' ? 'name' : null
+                  "
+                  [attr.aria-invalid]="erro ? 'true' : null"
+                  [attr.aria-describedby]="erro ? id + '-erro' : null"
+                  (input)="limparErroCampo(campo)"
+                />
+              }
+              @if (erro) {
+                <span class="erro-campo" [id]="id + '-erro'">{{ erro }}</span>
+              }
+            </div>
+          }
+          <div class="acoes">
+            <button type="submit" [disabled]="definicao.relacao !== undefined && !opcoes().length">
+              {{ edicao() === null ? 'Cadastrar' : 'Salvar edição' }}
+            </button>
+            @if (edicao() !== null) {
+              <button type="button" class="secundario-botao" (click)="cancelarEdicao()">
+                Cancelar edição
+              </button>
             }
           </div>
-        }
-        <div class="acoes">
-          <button type="submit" [disabled]="definicao.relacao !== undefined && !opcoes().length">
-            {{ edicao() === null ? 'Cadastrar' : 'Salvar edição' }}
-          </button>
-          @if (edicao() !== null) {
-            <button type="button" class="secundario-botao" (click)="cancelarEdicao()">
-              Cancelar edição
-            </button>
-          }
-        </div>
-      </fieldset>
-    </form>
-  </section>
+        </fieldset>
+      </form>
+    </section>
+  }
 
   <section class="painel" aria-labelledby="titulo-lista">
     <div class="cabecalho-painel">
@@ -136,7 +144,9 @@
                 @for (campo of definicao.campos; track campo) {
                   <th scope="col">{{ rotuloCampo[campo] }}</th>
                 }
-                <th scope="col">Ações</th>
+                @if (podeEscrever()) {
+                  <th scope="col">Ações</th>
+                }
               </tr>
             </thead>
             <tbody>
@@ -151,28 +161,30 @@
                   @for (campo of definicao.campos; track campo) {
                     <td>{{ celula(registro, campo) }}</td>
                   }
-                  <td>
-                    <div class="acoes">
-                      <button
-                        type="button"
-                        class="secundario-botao"
-                        [disabled]="ocupado()"
-                        [attr.aria-label]="'Editar ' + referencia"
-                        (click)="editar(registro)"
-                      >
-                        Editar
-                      </button>
-                      <button
-                        type="button"
-                        class="perigo"
-                        [disabled]="ocupado()"
-                        [attr.aria-label]="'Excluir ' + referencia"
-                        (click)="excluir(registro)"
-                      >
-                        Excluir
-                      </button>
-                    </div>
-                  </td>
+                  @if (podeEscrever()) {
+                    <td>
+                      <div class="acoes">
+                        <button
+                          type="button"
+                          class="secundario-botao"
+                          [disabled]="ocupado()"
+                          [attr.aria-label]="'Editar ' + referencia"
+                          (click)="editar(registro)"
+                        >
+                          Editar
+                        </button>
+                        <button
+                          type="button"
+                          class="perigo"
+                          [disabled]="ocupado()"
+                          [attr.aria-label]="'Excluir ' + referencia"
+                          (click)="excluir(registro)"
+                        >
+                          Excluir
+                        </button>
+                      </div>
+                    </td>
+                  }
                 </tr>
               }
             </tbody>

@@ -6,6 +6,7 @@ import io.micrometer.core.instrument.Counter;
 import io.micrometer.core.instrument.Gauge;
 import io.micrometer.core.instrument.Meter.MeterProvider;
 import io.micrometer.core.instrument.MeterRegistry;
+import org.jspecify.annotations.Nullable;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.slf4j.MDC;
@@ -35,12 +36,14 @@ public class DespachanteOutbox {
     private final RabbitTemplate rabbit;
     private final String exchange;
     private final MeterProvider<Counter> falhas;
+    private final RastreamentoOutbox rastreamento;
 
-    public DespachanteOutbox(OutboxRepository outbox, RabbitTemplate rabbit, MeterRegistry metricas,
-                             @Value("${matriculas.mensageria.exchange}") String exchange) {
+    DespachanteOutbox(OutboxRepository outbox, RabbitTemplate rabbit, MeterRegistry metricas,
+                      @Value("${matriculas.mensageria.exchange}") String exchange, RastreamentoOutbox rastreamento) {
         this.outbox = outbox;
         this.rabbit = rabbit;
         this.exchange = exchange;
+        this.rastreamento = rastreamento;
         this.falhas = Counter.builder("matriculas.mensageria.falhas").tag("etapa", "publicacao")
                 .description("Falhas de publicacao ou consumo de eventos de matricula").withRegistry(metricas);
         Gauge.builder("matriculas.outbox.pendentes", outbox, DespachanteOutbox::pendencias)
@@ -57,15 +60,19 @@ public class DespachanteOutbox {
         var contexto = MDC.getCopyOfContextMap();
         MDC.put("correlationId", envio.correlationId());
         MDC.put("eventId", envio.eventId().toString());
+        var span = rastreamento.publicacao(envio.traceparent());
         try {
-            return despachar(envio);
+            var resultado = despachar(envio, rastreamento.cabecalho(span));
+            span.tag("matriculas.resultado", resultado.name());
+            return resultado;
         } finally {
+            span.end();
             MDC.setContextMap(contexto);
         }
     }
 
-    private Resultado despachar(Envio envio) {
-        var publicacao = publicar(envio);
+    private Resultado despachar(Envio envio, @Nullable String traceparent) {
+        var publicacao = publicar(envio, traceparent);
         if (publicacao == Publicacao.CONFIRMADA) {
             outbox.marcarEnviado(envio.eventId());
             LOG.atInfo().addKeyValue("routingKey", envio.routingKey())
@@ -88,17 +95,19 @@ public class DespachanteOutbox {
         }
     }
 
-    private Publicacao publicar(Envio envio) {
+    private Publicacao publicar(Envio envio, @Nullable String traceparent) {
         var mensagem = MessageBuilder.withBody(envio.payload().getBytes(StandardCharsets.UTF_8))
                 .setContentType(MessageProperties.CONTENT_TYPE_JSON)
                 .setContentEncoding(StandardCharsets.UTF_8.name())
                 .setDeliveryMode(MessageDeliveryMode.PERSISTENT)
                 .setMessageId(envio.eventId().toString())
-                .setCorrelationId(envio.correlationId())
-                .build();
+                .setCorrelationId(envio.correlationId());
+        if (traceparent != null) {
+            mensagem.setHeader(RastreamentoOutbox.TRACEPARENT, traceparent);
+        }
         var correlacao = new CorrelationData();
         try {
-            rabbit.send(exchange, envio.routingKey(), mensagem, correlacao);
+            rabbit.send(exchange, envio.routingKey(), mensagem.build(), correlacao);
             var confirmacao = correlacao.getFuture().get(3, TimeUnit.SECONDS);
             if (correlacao.getReturned() != null) {
                 return Publicacao.NAO_ROTEADA;

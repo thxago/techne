@@ -1,6 +1,16 @@
 {
   "properties": [
     {
+      "name": "matriculas.acesso.gestor",
+      "type": "java.lang.String",
+      "description": "Senha do usuário gestor, fornecida pelo ambiente."
+    },
+    {
+      "name": "matriculas.acesso.consulta",
+      "type": "java.lang.String",
+      "description": "Senha do usuário consulta, fornecida pelo ambiente."
+    },
+    {
       "name": "matriculas.outbox.agendamento-habilitado",
       "type": "java.lang.Boolean",
       "description": "Habilita o despacho agendado da outbox de matrículas.",

@@ -1,0 +1,31 @@
+<header class="titulo-pagina">
+  <h1>Entrar na secretaria</h1>
+  <p>Use o usuário e a senha fornecidos para o seu perfil.</p>
+</header>
+<section class="painel" aria-label="Acesso ao sistema">
+  @if (erro()) {
+    <p class="aviso erro" role="alert">{{ erro() }}</p>
+  }
+  <form [formGroup]="formulario" (ngSubmit)="entrar()">
+    <fieldset [disabled]="entrando()">
+      <legend class="visualmente-oculto">Credenciais</legend>
+      <div class="campo">
+        <label for="usuario">Usuário</label>
+        <input id="usuario" formControlName="usuario" autocomplete="username" required />
+      </div>
+      <div class="campo">
+        <label for="senha">Senha</label>
+        <input
+          id="senha"
+          type="password"
+          formControlName="senha"
+          autocomplete="current-password"
+          required
+        />
+      </div>
+      <button type="submit" [disabled]="formulario.invalid">
+        {{ entrando() ? 'Entrando…' : 'Entrar' }}
+      </button>
+    </fieldset>
+  </form>
+</section>

@@ -1,0 +1,9 @@
+management:
+  tracing:
+    export:
+      enabled: true
+    sampling:
+      probability: 1.0
+  opentelemetry:
+    resource-attributes:
+      "service.name": matriculas

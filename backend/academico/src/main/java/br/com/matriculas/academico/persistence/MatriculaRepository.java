@@ -1,20 +1,26 @@
 package br.com.matriculas.academico.persistence;
 
 import br.com.matriculas.academico.domain.Matricula;
+import br.com.matriculas.academico.domain.StatusMatricula;
 import org.hibernate.exception.ConstraintViolationException;
 import org.springframework.dao.DataIntegrityViolationException;
+import org.springframework.data.domain.Pageable;
+import org.springframework.data.domain.Slice;
 import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 
-import java.util.List;
 import java.util.Optional;
 
 public interface MatriculaRepository extends JpaRepository<Matricula, Long> {
 
-    List<Matricula> findAllByAlunoIdOrderByIdAsc(Long alunoId);
+    Slice<Matricula> findByAlunoIdOrderByIdAsc(Long alunoId, Pageable pagina);
 
-    List<Matricula> findAllByTurmaIdOrderByIdAsc(Long turmaId);
+    Slice<Matricula> findByTurmaIdOrderByIdAsc(Long turmaId, Pageable pagina);
+
+    Slice<Matricula> findByAlunoIdAndStatusOrderByIdAsc(Long alunoId, StatusMatricula status, Pageable pagina);
+
+    Slice<Matricula> findByTurmaIdAndStatusOrderByIdAsc(Long turmaId, StatusMatricula status, Pageable pagina);
 
     boolean existsByAlunoIdAndTurmaId(Long alunoId, Long turmaId);
 

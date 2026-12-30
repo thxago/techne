@@ -2,16 +2,16 @@
 
 Cadastre alunos, cursos, disciplinas e turmas, confirme ou cancele matrículas e consulte seus estados por aluno ou turma. O PostgreSQL protege a disputa por vagas, e o RabbitMQ entrega as mudanças a um histórico de auditoria assíncrono. API e auditoria compartilham um processo Spring Boot para simplificar a operação, mas mantêm regras, tabelas e migrations separadas.
 
-[Executar com Docker Compose](#executar-com-docker-compose) · [Testes automatizados](#testes-automatizados) · [Demonstração](#roteiro-de-validação-ponta-a-ponta) · [Arquitetura](docs/arquitetura.md)
+[Executar com Docker Compose](#executar-com-docker-compose) · [Acesso](#sessão-e-permissões) · [Testes automatizados](#testes-automatizados) · [Demonstração](#roteiro-de-validação-ponta-a-ponta) · [Arquitetura](docs/arquitetura.md)
 
 ## Tecnologias e organização
 
 | Área | Tecnologias |
 | --- | --- |
-| API | Java 21, Spring Boot 4.2.1, Maven Wrapper, Spring Data JPA/Hibernate e springdoc OpenAPI. |
+| API | Java 21, Spring Boot 4.2.1, Spring Security, Maven Wrapper, Spring Data JPA/Hibernate e springdoc OpenAPI. |
 | Dados e eventos | PostgreSQL 17.12, Flyway e RabbitMQ 4.3.8. |
 | Interface e execução | Angular 22.3, TypeScript 6, Nginx e Docker Compose. |
-| Validação e operação | JUnit, Testcontainers, Vitest, Spring Boot Actuator e Micrometer. |
+| Validação e operação | JUnit, Testcontainers, Vitest, GitHub Actions, Spring Boot Actuator, Micrometer e OpenTelemetry com Jaeger opcional. |
 
 - [`backend/academico`](backend/academico): API, regras de cadastros e matrículas, persistência e publicação pela outbox.
 - [`backend/auditoria`](backend/auditoria): consumo dos eventos e histórico, sem consultar os cadastros.
@@ -28,7 +28,7 @@ docker compose config --quiet
 docker compose up --build -d --wait
 ```
 
-O [`.env.example`](.env.example) contém apenas valores para desenvolvimento. Ajuste em `.env` as credenciais de `POSTGRES_*` e `RABBITMQ_*` antes da primeira inicialização, se necessário, e não versione esse arquivo. Os builds usam o Maven Wrapper e o `package-lock.json`; as imagens-base são fixadas por versão e digest.
+O [`.env.example`](.env.example) contém apenas valores para desenvolvimento. Se já tiver `.env` de uma versão anterior, acrescente `MATRICULAS_SENHA_GESTOR` e `MATRICULAS_SENHA_CONSULTA` sem trocar as credenciais existentes dos volumes. Não versione seu `.env`. Os builds usam o Maven Wrapper e o `package-lock.json`; as imagens-base são fixadas por versão e digest.
 
 | Acesso local | URL padrão |
 | --- | --- |
@@ -69,9 +69,9 @@ Na raiz do projeto, com o Docker em execução:
 (cd frontend && npm ci && npm run build && npm test && npm run format:check)
 ```
 
-O `verify` roda os testes unitários e os de integração. O Testcontainers inicia PostgreSQL 17.12 e RabbitMQ 4.3.8 isolados, sem depender de serviços ou credenciais locais. Os testes verificam as migrations dos dois contextos, as APIs e a concorrência com requisições independentes que disputam um bloqueio real do PostgreSQL. Conferem também o estado final das matrículas e a unicidade do evento de confirmação na outbox. A suíte de mensageria cobre rollback, indisponibilidade e recuperação do broker, reentrega, retries e reprocessamento da DLQ.
+O `verify` roda os testes unitários e os de integração. O Testcontainers inicia PostgreSQL 17.12 e RabbitMQ 4.3.8 isolados, sem depender de serviços ou credenciais locais. Os testes verificam migrations, autorização, CSRF, filtros, transição entre páginas e concorrência com requisições que disputam um bloqueio real do PostgreSQL. Conferem o estado final das matrículas e a unicidade do evento de confirmação na outbox. A suíte de mensageria cobre rollback, indisponibilidade e recuperação do broker, reentrega, retries, DLQ e encadeamento dos spans sem um coletor externo.
 
-O build do frontend gera `frontend/dist/frontend/browser/`. O `npm test` roda sem modo de observação e cobre navegação, validação de formulários, estados de matrícula e conflitos da API.
+O build do frontend gera `frontend/dist/frontend/browser/`. O `npm test` roda sem modo de observação e cobre login, navegação, formulários, paginação, estados e conflitos. Em pull requests, o [workflow de validação](.github/workflows/validacao.yaml) roda o mesmo Maven `verify` e os checks do Angular em dois jobs. Uma falha em qualquer comando reprova seu job. Não há agendamento nem deploy.
 
 ## Desenvolvimento sem os containers de aplicação
 
@@ -99,11 +99,16 @@ RABBITMQ_DEFAULT_PASS="$SPRING_RABBITMQ_PASSWORD" docker run -d --rm \
   -v matriculas-rabbitdata:/var/lib/rabbitmq rabbitmq:4.3.8-management
 ```
 
-Execute os dois comandos de diagnóstico até que ambos retornem sucesso. Depois execute o JAR:
+Execute os dois comandos de diagnóstico até que ambos retornem sucesso. Defina as senhas de sessão e execute o JAR no mesmo terminal Bash:
 
-```sh
+```bash
 docker exec matriculas-postgres pg_isready -h 127.0.0.1 -U matriculas -d matriculas
 docker exec matriculas-rabbitmq gosu rabbitmq rabbitmq-diagnostics -q check_port_connectivity
+read -rsp 'Senha do usuário gestor: ' MATRICULAS_SENHA_GESTOR
+printf '\n'
+read -rsp 'Senha do usuário consulta: ' MATRICULAS_SENHA_CONSULTA
+printf '\n'
+export MATRICULAS_SENHA_GESTOR MATRICULAS_SENHA_CONSULTA
 java -jar app/target/matriculas.jar
 ```
 
@@ -127,14 +132,34 @@ O backend usa o binding nativo do Spring Boot para sobrescrever `backend/app/src
 | `SERVER_PORT` | Porta HTTP do backend, padrão `8080`. |
 | `SPRING_DATASOURCE_URL`, `SPRING_DATASOURCE_USERNAME`, `SPRING_DATASOURCE_PASSWORD` | Conexão do PostgreSQL. A URL padrão é `jdbc:postgresql://localhost:5432/matriculas`; forneça usuário e senha no ambiente. |
 | `SPRING_RABBITMQ_HOST`, `SPRING_RABBITMQ_PORT`, `SPRING_RABBITMQ_USERNAME`, `SPRING_RABBITMQ_PASSWORD` | Conexão do RabbitMQ, por padrão em `localhost:5672`. Forneça usuário e senha no ambiente. |
+| `MATRICULAS_SENHA_GESTOR`, `MATRICULAS_SENHA_CONSULTA` | Senhas obrigatórias das contas `gestor` e `consulta`. No Compose de avaliação, vêm de `.env`; no JAR, defina no ambiente. |
 
 Forneça as credenciais pelo ambiente de execução, sem gravá-las no repositório. Para alterar a porta do frontend em desenvolvimento, use `npm start -- --port 4300`.
+
+## Sessão e permissões
+
+Abra o frontend e entre com um dos usuários abaixo. Use a senha correspondente a `MATRICULAS_SENHA_GESTOR` ou `MATRICULAS_SENHA_CONSULTA`; numa instalação que usa o exemplo sem mudanças, as duas senhas estão no [`.env.example`](.env.example).
+
+| Usuário | Papel | Permissões |
+| --- | --- | --- |
+| `gestor` | `GESTOR` | Consultar, criar, editar e excluir cadastros; criar, confirmar e cancelar matrículas. |
+| `consulta` | `CONSULTA` | Consultar cadastros e matrículas, sem ações de escrita. |
+
+A sessão fica no servidor, expira após 30 minutos de inatividade e é invalidada ao sair. Sessão ausente ou expirada retorna `401 AUTENTICACAO_NECESSARIA`; falta de permissão ou token CSRF inválido retorna `403 ACESSO_NEGADO` para uma sessão autenticada. Swagger, OpenAPI, health e métricas continuam acessíveis diretamente pelo backend no ambiente local.
+
+Para clientes HTTP, mantenha o mesmo jar de cookies durante o fluxo:
+
+1. `GET /api/v1/sessao/csrf` devolve `204` e o cookie `XSRF-TOKEN` se ainda não existir.
+2. `POST /api/v1/sessao/login` recebe `usuario` e `senha` como `application/x-www-form-urlencoded`, com o valor do cookie `XSRF-TOKEN` no cabeçalho `X-XSRF-TOKEN`. O sucesso é `204` com cookie `JSESSIONID`; credenciais inválidas retornam `401 CREDENCIAIS_INVALIDAS`.
+3. Leia `/sessao/csrf` de novo, pois o login invalida o token anterior. Envie o novo `X-XSRF-TOKEN` nas escritas. `GET /api/v1/sessao` retorna o `papel`; `POST /api/v1/sessao/logout`, com CSRF, retorna `204`.
+
+Para testar no Swagger, entre antes no frontend usando o mesmo hostname (não misture `localhost` e `127.0.0.1`). O navegador envia `JSESSIONID`; para operações de escrita, informe o valor atual de `XSRF-TOKEN` na autorização `CSRF` do Swagger. Use TLS e `SERVER_SERVLET_SESSION_COOKIE_SECURE=true` se publicar fora do ambiente local.
 
 ## Interface acadêmica
 
 Use o menu **Alunos**, **Cursos**, **Disciplinas** e **Turmas** para cadastrar e consultar registros. Para criar uma disciplina, selecione um curso já cadastrado. Para criar uma turma, selecione uma disciplina e informe a capacidade e o estado. A lista permite editar e excluir; exclusões pedem confirmação e a API informa se ainda há registros vinculados.
 
-Em **Matrículas**, escolha um aluno e uma turma e clique em **Criar matrícula**. A tela exibe a matrícula pendente e as ações disponíveis. Use **Consultar matrículas** para listar por aluno ou turma. Se a confirmação falhar por lotação, turma fechada ou mudança concorrente, a interface mostra o conflito e relê a consulta aplicável. O estado mostrado vem da API: a interface não reserva vagas nem confirma antes da resposta.
+Em **Matrículas**, como gestor, escolha um aluno e uma turma e clique em **Criar matrícula**. A tela exibe a matrícula pendente e as ações disponíveis. Use **Consultar matrículas** para listar por aluno ou turma, com filtro por estado e navegação **Anterior**/**Próxima**. Se a confirmação falhar por lotação, turma fechada ou mudança concorrente, a interface mostra o conflito e relê a consulta aplicável. O estado mostrado vem da API: a interface não reserva vagas nem confirma antes da resposta.
 
 O frontend usa o mesmo endereço relativo `/api/v1` em desenvolvimento e em produção. O `frontend/nginx.conf` serve o build, mantém as rotas diretas do Angular e encaminha `/api/v1` para o serviço `backend:8080` na rede do Compose.
 
@@ -154,7 +179,9 @@ Os erros usam `application/problem+json` e incluem `correlationId`. O código `E
 | `GET /matriculas/{id}` | `200` com `id`, `alunoId`, `turmaId` e `status`. |
 | `POST /matriculas/{id}/confirmacao` | `200` com estado `CONFIRMADA`. Para sair de `PENDENTE`, a turma precisa estar aberta e ter vaga. |
 | `POST /matriculas/{id}/cancelamento` | `200` com estado `CANCELADA`, inclusive se a turma estiver fechada. |
-| `GET /alunos/{id}/matriculas` e `GET /turmas/{id}/matriculas` | `200` com todos os estados, inclusive lista vazia, ou `404` se o cadastro pai não existir. |
+| `GET /alunos/{id}/matriculas` e `GET /turmas/{id}/matriculas` | `200` com uma lista paginada, inclusive vazia, ou `404` se o cadastro pai não existir. |
+
+Essas duas consultas aceitam `pagina` de `0` a `100000` (padrão `0`), `tamanho` de `1` a `100` (padrão `20`) e `status` opcional (`PENDENTE`, `CONFIRMADA` ou `CANCELADA`). Exemplo: `GET /api/v1/turmas/2/matriculas?pagina=0&tamanho=10&status=PENDENTE`. A resposta é um array ordenado por ID crescente. Leia `X-Tem-Proxima-Pagina` para saber se pode avançar. A ordenação não muda numa lista estável; a paginação por deslocamento não garante uma fotografia entre requisições se a lista mudar. Valores inválidos retornam `400 ENTRADA_INVALIDA`.
 
 Só matrículas `CONFIRMADA` ocupam vaga; cancelar uma pendente não libera vaga. Repetir uma confirmação ou um cancelamento já efetivado retorna o estado atual sem outra transição. Turma fechada, lotação, duplicidade (inclusive após cancelamento) e tentativa de confirmar uma matrícula cancelada retornam `409` com os códigos `TURMA_FECHADA`, `SEM_VAGAS`, `MATRICULA_DUPLICADA` e `TRANSICAO_INVALIDA`, respectivamente.
 
@@ -230,7 +257,7 @@ Esse comando devolve a entrega à fila; `[]` indica que não havia uma mensagem 
 Para reprocessar um evento válido após corrigir a causa, use um cliente AMQP:
 
 1. Leia da DLQ com `basic.get` e confirmação manual (`autoAck=false`). Mantenha a entrega original pendente.
-2. Republique na exchange de eventos com a chave original da tabela, o corpo original, `message_id` e `correlation_id` originais, `content_type=application/json`, `delivery_mode=2` e `mandatory=true`. Aguarde o ACK do broker e verifique que não houve `basic.return`.
+2. Republique na exchange de eventos com a chave original da tabela, o corpo original, `message_id` e `correlation_id` originais, `content_type=application/json`, `delivery_mode=2` e `mandatory=true`. Preserve `traceparent` se presente. Aguarde o ACK do broker e verifique que não houve `basic.return`.
 3. Consulte `SELECT * FROM auditoria.eventos_matricula WHERE event_id = '3ed94355-ffc5-42ed-9273-906b15007710';` com o ID real e confira os dados do evento. Só após verificar o histórico confirme a entrega original da DLQ com `basic.ack`. Se não conseguir verificar, devolva a entrega original à DLQ com `basic.nack` e `requeue=true` e investigue antes de repetir.
 
 O teste `MensageriaMatriculasTest` reproduz ambos os reprocessamentos com PostgreSQL e RabbitMQ reais.
@@ -272,26 +299,32 @@ curl -sS -G "$api/actuator/metrics/http.server.requests" \
 
 As séries de falhas, conflitos e HTTP aparecem depois da primeira ocorrência correspondente; antes disso, uma consulta filtrada pode retornar `404`. Os contadores reiniciam com o processo e não usam IDs como tags.
 
-**Diagnosticar um `409`.** Em uma turma aberta com capacidade 1, confirme a primeira matrícula e tente confirmar uma segunda pendente. Troque `42` pelo ID da segunda:
-
-```sh
-curl -si -X POST -H 'X-Correlation-ID: avaliacao-409' \
-  "$api/api/v1/matriculas/42/confirmacao"
-```
-
-Leia o `code` no problema, procure `avaliacao-409` nos logs JSON e confira `matriculas.conflitos` para o motivo correspondente. `SEM_VAGAS` mantém a matrícula pendente; não há evento de confirmação para essa tentativa.
+**Diagnosticar um `409`.** No frontend, entre como `gestor`. Em uma turma aberta com capacidade 1, confirme a primeira matrícula e tente confirmar uma segunda pendente. Na aba **Rede** do navegador, abra a resposta `409`, leia o `code` no problema e procure o `X-Correlation-ID` nos logs JSON. Confira `matriculas.conflitos` para o motivo correspondente: `SEM_VAGAS` mantém a matrícula pendente, sem gerar um evento de confirmação.
 
 **Publicação atrasada.** Confira `components.rabbit.status` no diagnóstico, a contagem de `matriculas.outbox.pendentes` e o contador da etapa `publicacao`. Procure o `correlationId` ou `eventId` no log `Publicacao da outbox reagendada`; `motivo` diferencia falta de rota, NACK, expiração e falha de envio. Use a [consulta da outbox](#inspecionar-e-reprocessar-falhas) para conferir a próxima tentativa e confirme que o mesmo `eventId` foi publicado e consumido após a recuperação.
 
 **Mensagem na DLQ.** Compare `message_id` e `correlation_id` da entrega com `eventId` e `correlationId` no log `Entrega de matricula rejeitada para DLQ`. Consulte `matriculas.mensageria.falhas?tag=etapa:consumo` para separar `EVENTO_INVALIDO` de `FALHA_PERSISTENCIA`. Confira `x-death` sem remover a entrega e siga o [procedimento de reprocessamento](#inspecionar-e-reprocessar-falhas) somente se o envelope for válido e a causa estiver corrigida.
 
+### Tracing com OpenTelemetry
+
+O Compose padrão não exporta spans. Para coletar e visualizar localmente, aplique o overlay na raiz, com o `.env` já criado:
+
+```sh
+docker compose -f compose.yaml -f compose.tracing.yaml up --build -d --wait
+```
+
+Crie ou confirme uma matrícula. Em <http://localhost:16686>, escolha o serviço `matriculas` e busque a requisição. Após a publicação, o mesmo trace contém o span HTTP, `matriculas.publicar` e `matriculas.consumir`. O Jaeger é o coletor OTLP e a interface de consulta; os spans ficam em memória. Só a interface publica porta no host (`JAEGER_PORT`, se precisar alterar), não o receptor OTLP.
+
+O `traceparent` W3C passa pela outbox e pelo cabeçalho AMQP, inclusive quando há uma nova tentativa de publicação. O tracing não inclui corpo, URL bruta, cookies, nomes, e-mails ou baggage. Logs com `correlationId` e `eventId` continuam disponíveis sem tracing. Para encerrar sem apagar os dados, use `docker compose -f compose.yaml -f compose.tracing.yaml down`.
+
 ## Roteiro de validação ponta a ponta
 
-1. Suba o [ambiente Docker Compose](#executar-com-docker-compose) e confira os quatro serviços saudáveis em `docker compose ps`. Abra o frontend, o Swagger e a URL de prontidão indicados naquela seção.
+1. Suba o [ambiente Docker Compose](#executar-com-docker-compose) e confira os quatro serviços saudáveis em `docker compose ps`. Abra o frontend, entre como [`gestor`](#sessão-e-permissões) e confira o Swagger e a URL de prontidão.
 2. Na interface, cadastre um curso, uma disciplina vinculada a ele, uma turma aberta com capacidade 1 e dois alunos fictícios, Ana e Bia. Confira os registros nas listas. Cadastre um aluno avulso, edite seu nome, exclua-o e confira que saiu da lista. Tente excluir o curso vinculado à disciplina: a interface deve informar o conflito e manter o curso.
 3. Em **Matrículas**, inicie uma matrícula para cada aluno e consulte pela turma. Ambas devem estar pendentes. Confirme a de Ana e tente confirmar a de Bia: o conflito `SEM_VAGAS` deve deixar Bia pendente e Ana como a única confirmada.
-4. Cancele a matrícula de Ana e confirme a de Bia. Consulte pelos dois alunos e pela turma: Ana está cancelada e Bia confirmada. Tente criar outra matrícula para Ana na mesma turma: a API deve retornar `MATRICULA_DUPLICADA`, mesmo após o cancelamento.
-5. Use a [consulta de auditoria](#executar-com-docker-compose) para conferir dois eventos de criação, dois de confirmação e um de cancelamento. Na aba **Rede** do navegador, copie o `X-Correlation-ID` da resposta de uma confirmação. Procure esse valor nos logs (`docker compose logs --no-color backend | grep -F -- 'ID_COPIADO'`): a requisição, a publicação confirmada e o consumo devem compartilhar o ID. Execute `docker compose down` sem `-v` e `docker compose up -d --wait`. Consulte novamente as matrículas e a auditoria: estados e IDs dos eventos devem permanecer.
+4. Cancele a matrícula de Ana e confirme a de Bia. Consulte pelos dois alunos e pela turma: Ana está cancelada e Bia confirmada. Filtre a turma por **Confirmada** para ver só Bia. Tente criar outra matrícula para Ana na mesma turma: a API deve retornar `MATRICULA_DUPLICADA`, mesmo após o cancelamento.
+5. Use a [consulta de auditoria](#executar-com-docker-compose) para conferir dois eventos de criação, dois de confirmação e um de cancelamento. Na aba **Rede** do navegador, copie o `X-Correlation-ID` da resposta de uma confirmação. Procure esse valor nos logs (`docker compose logs --no-color backend | grep -F -- 'ID_COPIADO'`): a requisição, a publicação confirmada e o consumo devem compartilhar o ID. Execute `docker compose down` sem `-v` e `docker compose up -d --wait`. Entre de novo: a sessão reinicia com o processo, mas matrículas e eventos permanecem.
+6. Saia e entre como `consulta`; repita a leitura da turma. As telas não devem oferecer formulários nem ações de escrita. Para o exercício seguinte, volte a entrar como `gestor`.
 
 ### Falha controlada do RabbitMQ
 
@@ -310,7 +343,7 @@ Religue com `docker compose start rabbitmq`. Confira a volta do diagnóstico par
 
 ## Uso de IA
 
-O GitHub Copilot CLI ajudou a decompor o enunciado em tarefas, implementar backend, frontend e Compose, ampliar os testes e organizar a documentação. A revisão humana registrada incluiu os diagnósticos do IntelliJ e do Mend, a configuração do ambiente Angular e os logs de inicialização do Flyway. A decisão de validar localmente, sem CI, foi do responsável pelo projeto.
+O GitHub Copilot CLI ajudou a decompor o enunciado em tarefas, implementar backend, frontend e Compose, ampliar os testes e organizar a documentação. A revisão humana registrada incluiu os diagnósticos do IntelliJ e do Mend, a configuração do ambiente Angular e os logs de inicialização do Flyway. O responsável pelo projeto escolheu manter a validação local e, no diferencial, complementar com build e testes em pull requests, sem deploy automático.
 
 As sugestões sobre concorrência e mensageria foram verificadas com PostgreSQL e RabbitMQ reais, incluindo requisições sincronizadas, rollback, reentrega e recuperação após queda do broker. O build e os testes do Angular, junto com a navegação no Chrome pelo Compose, verificaram a interface. Os `@for` foram mantidos apesar do diagnóstico de iterador do IntelliJ: a checagem estrita e o build de produção não reproduziram o erro.
 

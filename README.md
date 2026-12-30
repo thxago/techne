@@ -53,7 +53,7 @@ cd backend
 ./mvnw verify
 ```
 
-Os testes de integração iniciam PostgreSQL 17.12 e RabbitMQ 4.3.8 isolados via Testcontainers, sem depender de serviços ou credenciais locais. Exercitam cadastros, matrículas, concorrência por vagas, Swagger, saúde e mensageria, incluindo rollback, queda do broker, duplicidade, retries e reprocessamento da DLQ.
+O `verify` roda os testes unitários e os de integração. O Testcontainers inicia PostgreSQL 17.12 e RabbitMQ 4.3.8 isolados, sem depender de serviços ou credenciais locais. Os testes verificam as migrations dos dois contextos, as APIs e a concorrência com requisições independentes que disputam um bloqueio real do PostgreSQL. Conferem também o estado final das matrículas e a unicidade do evento de confirmação na outbox. A suíte de mensageria cobre rollback, indisponibilidade e recuperação do broker, reentrega, retries e reprocessamento da DLQ.
 
 Para executar o JAR, use um PostgreSQL e um RabbitMQ existentes ou inicie os dois para desenvolvimento. Exemplo em Bash, dentro de `backend/`:
 
@@ -254,6 +254,29 @@ Leia o `code` no problema, procure `avaliacao-409` nos logs JSON e confira `matr
 **Publicação atrasada.** Confira `components.rabbit.status` no diagnóstico, a contagem de `matriculas.outbox.pendentes` e o contador da etapa `publicacao`. Procure o `correlationId` ou `eventId` no log `Publicacao da outbox reagendada`; `motivo` diferencia falta de rota, NACK, expiração e falha de envio. Use a [consulta da outbox](#inspecionar-e-reprocessar-falhas) para conferir a próxima tentativa e confirme que o mesmo `eventId` foi publicado e consumido após a recuperação.
 
 **Mensagem na DLQ.** Compare `message_id` e `correlation_id` da entrega com `eventId` e `correlationId` no log `Entrega de matricula rejeitada para DLQ`. Consulte `matriculas.mensageria.falhas?tag=etapa:consumo` para separar `EVENTO_INVALIDO` de `FALHA_PERSISTENCIA`. Confira `x-death` sem remover a entrega e siga o [procedimento de reprocessamento](#inspecionar-e-reprocessar-falhas) somente se o envelope for válido e a causa estiver corrigida.
+
+## Roteiro de validação ponta a ponta
+
+1. Suba o [ambiente Docker Compose](#executar-com-docker-compose) e confira os quatro serviços saudáveis em `docker compose ps`. Abra o frontend, o Swagger e a URL de prontidão indicados naquela seção.
+2. Na interface, cadastre um curso, uma disciplina vinculada a ele, uma turma aberta com capacidade 1 e dois alunos fictícios, Ana e Bia. Confira os registros nas listas. Cadastre um aluno avulso, edite seu nome, exclua-o e confira que saiu da lista. Tente excluir o curso vinculado à disciplina: a interface deve informar o conflito e manter o curso.
+3. Em **Matrículas**, inicie uma matrícula para cada aluno e consulte pela turma. Ambas devem estar pendentes. Confirme a de Ana e tente confirmar a de Bia: o conflito `SEM_VAGAS` deve deixar Bia pendente e Ana como a única confirmada.
+4. Cancele a matrícula de Ana e confirme a de Bia. Consulte pelos dois alunos e pela turma: Ana está cancelada e Bia confirmada. Tente criar outra matrícula para Ana na mesma turma: a API deve retornar `MATRICULA_DUPLICADA`, mesmo após o cancelamento.
+5. Use a [consulta de auditoria](#executar-com-docker-compose) para conferir dois eventos de criação, dois de confirmação e um de cancelamento. Na aba **Rede** do navegador, copie o `X-Correlation-ID` da resposta de uma confirmação. Procure esse valor nos logs (`docker compose logs --no-color backend | grep -F -- 'ID_COPIADO'`): a requisição, a publicação confirmada e o consumo devem compartilhar o ID. Execute `docker compose down` sem `-v` e `docker compose up -d --wait`. Consulte novamente as matrículas e a auditoria: estados e IDs dos eventos devem permanecer.
+
+### Falha controlada do RabbitMQ
+
+No ambiente local, pare apenas o broker e compare diagnóstico e prontidão:
+
+```sh
+api=http://localhost:8080
+docker compose stop rabbitmq
+curl -si "$api/actuator/health"
+curl -si "$api/actuator/health/readiness"
+```
+
+O diagnóstico deve retornar `503` com `rabbit` indisponível e `db` saudável; a prontidão deve continuar em `200`. Cadastre um terceiro aluno fictício e inicie uma matrícula para ele. A API deve aceitá-la. Aguarde o primeiro reagendamento e procure a causa nos logs e na [outbox](#inspecionar-e-reprocessar-falhas); a métrica `matriculas.outbox.pendentes` deve subir e a auditoria ainda não deve conter o evento.
+
+Religue com `docker compose start rabbitmq`. Confira a volta do diagnóstico para `200` e acompanhe a publicação e o consumo do mesmo `eventId`. A contagem de pendentes deve voltar ao valor anterior e a auditoria deve conter o evento uma única vez, sem reenviar a requisição. Os endpoints de métricas estão na seção de [observabilidade](#observabilidade-e-operação).
 
 ## Fronteiras da arquitetura
 

@@ -32,7 +32,6 @@ import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.TimeUnit;
 
 import static org.assertj.core.api.Assertions.assertThat;
-import static org.assertj.core.api.Assertions.fail;
 
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
 @Import(PostgresTestConfiguration.class)
@@ -210,6 +209,27 @@ class MatriculasApiTest {
         var matricula = json(criada, 201);
         problema(conflito, 409, "MATRICULA_DUPLICADA");
         assertThat(buscar(TURMAS + "/" + turma + "/matriculas")).containsExactly(matricula);
+        assertThat(jdbc.queryForList("""
+                select id from academico.matriculas where aluno_id = ? and turma_id = ?
+                """, Long.class, aluno, turma)).containsExactly(id(matricula));
+    }
+
+    @Test
+    void duasConfirmacoesDaMesmaMatriculaSoPersistemUmEventoDeConfirmacao() throws Exception {
+        long turma = id(cadastrarTurma(1));
+        long matricula = criarMatricula(cadastrarAluno("Ana"), turma);
+        var confirmar = acao(matricula, "confirmacao");
+
+        var respostas = concorrer(turma, confirmar, confirmar);
+
+        var primeira = json(respostas.getFirst(), 200);
+        assertThat(primeira.path("status").asString()).isEqualTo("CONFIRMADA");
+        assertThat(json(respostas.getLast(), 200)).isEqualTo(primeira);
+        assertThat(confirmadas(turma)).isEqualTo(1);
+        assertThat(jdbc.queryForList("""
+                select routing_key from academico.outbox_matriculas where payload ->> 'matriculaId' = ?
+                """, String.class, Long.toString(matricula)))
+                .containsExactlyInAnyOrder("matricula.criada.v1", "matricula.confirmada.v1");
     }
 
     @ParameterizedTest
@@ -226,9 +246,10 @@ class MatriculasApiTest {
 
         json(respostas.getFirst(), 200);
         problema(respostas.getLast(), 409, reduzirPrimeiro ? "SEM_VAGAS" : "CAPACIDADE_INSUFICIENTE");
-        int capacidade = buscar(TURMAS + "/" + id(turma)).path("capacidade").asInt();
-        assertThat(capacidade).isEqualTo(reduzirPrimeiro ? 1 : 2);
-        assertThat(confirmadas(id(turma))).isEqualTo(capacidade);
+        int esperada = reduzirPrimeiro ? 1 : 2;
+        assertThat(jdbc.queryForObject("select capacidade from academico.turmas where id = ?",
+                Integer.class, id(turma))).isEqualTo(esperada);
+        assertThat(confirmadas(id(turma))).isEqualTo(esperada);
         assertThat(estado(pendente)).isEqualTo(reduzirPrimeiro ? "PENDENTE" : "CONFIRMADA");
     }
 
@@ -323,8 +344,8 @@ class MatriculasApiTest {
     }
 
     private void aguardarBloqueados(int esperados) {
-        long limite = System.nanoTime() + Duration.ofSeconds(5).toNanos();
-        do {
+        EsperaTeste.ate(Duration.ofSeconds(5),
+                "%d requisicoes aguardando a turma no PostgreSQL".formatted(esperados), () -> {
             // O segundo concorrente pode esperar pelo primeiro, que por sua vez espera por esta transacao.
             long bloqueados = Objects.requireNonNull(jdbc.queryForObject("""
                     with recursive espera(pid) as (
@@ -336,17 +357,8 @@ class MatriculasApiTest {
                     )
                     select count(*) - 1 from espera
                     """, Long.class), "A contagem de bloqueios retornou nulo.");
-            if (bloqueados == esperados) {
-                return;
-            }
-            try {
-                Thread.sleep(Duration.ofMillis(20));
-            } catch (InterruptedException erro) {
-                Thread.currentThread().interrupt();
-                throw new AssertionError(erro);
-            }
-        } while (System.nanoTime() < limite);
-        fail("O PostgreSQL nao detectou %s requisicoes aguardando a turma.", esperados);
+            return bloqueados == esperados;
+        });
     }
 
     private CompletableFuture<HttpResponse<String>> iniciar(HttpRequest requisicao) {

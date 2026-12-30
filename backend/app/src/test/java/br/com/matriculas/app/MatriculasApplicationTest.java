@@ -9,6 +9,7 @@ import org.springframework.boot.test.web.server.LocalServerPort;
 import org.springframework.context.ApplicationContext;
 import org.springframework.context.annotation.Import;
 import org.springframework.http.HttpStatus;
+import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.context.ActiveProfiles;
 import org.testcontainers.postgresql.PostgreSQLContainer;
 import tools.jackson.databind.JsonNode;
@@ -42,6 +43,9 @@ class MatriculasApplicationTest {
     @Autowired
     private PostgreSQLContainer postgres;
 
+    @Autowired
+    private JdbcTemplate jdbc;
+
     @LocalServerPort
     private int port;
 
@@ -49,6 +53,16 @@ class MatriculasApplicationTest {
     void compoeOsDoisContextos() {
         assertThat(context.getBeansOfType(AcademicoConfiguration.class)).hasSize(1);
         assertThat(context.getBeansOfType(AuditoriaConfiguration.class)).hasSize(1);
+    }
+
+    @Test
+    void aplicaMigracoesVersionadasNosDoisEsquemas() {
+        assertThat(jdbc.queryForList("""
+                select version from academico.flyway_schema_history where success and version is not null
+                """, String.class)).contains("1", "2");
+        assertThat(jdbc.queryForList("""
+                select version from auditoria.flyway_schema_history where success and version is not null
+                """, String.class)).contains("1");
     }
 
     @Test

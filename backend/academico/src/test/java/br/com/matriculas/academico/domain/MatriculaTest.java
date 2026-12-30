@@ -2,6 +2,8 @@ package br.com.matriculas.academico.domain;
 
 import org.junit.jupiter.api.Test;
 
+import java.util.List;
+
 import static br.com.matriculas.academico.domain.RegraMatriculaException.Motivo.MATRICULA_DUPLICADA;
 import static br.com.matriculas.academico.domain.RegraMatriculaException.Motivo.SEM_VAGAS;
 import static br.com.matriculas.academico.domain.RegraMatriculaException.Motivo.TRANSICAO_INVALIDA;
@@ -16,17 +18,23 @@ class MatriculaTest {
             1, StatusTurma.ABERTA);
 
     @Test
-    void criaPendenteEConfirmaSomenteSeHouverVaga() {
-        var matricula = Matricula.criar(aluno, turma, false);
-        assertThat(matricula.getStatus()).isEqualTo(StatusMatricula.PENDENTE);
+    void confirmaSomenteSeHouverVagaECancelamentoLiberaAConfirmacaoParaOutroAluno() {
+        var primeira = Matricula.criar(aluno, turma, false);
+        var segunda = Matricula.criar(new Aluno("Bia", "bia@example.test"), turma, false);
+        var matriculas = List.of(primeira, segunda);
+        assertThat(primeira.getStatus()).isEqualTo(StatusMatricula.PENDENTE);
+        assertThat(primeira.confirmar(ocupadas(matriculas))).isTrue();
+        assertThat(primeira.getStatus()).isEqualTo(StatusMatricula.CONFIRMADA);
 
         assertThatExceptionOfType(RegraMatriculaException.class)
-                .isThrownBy(() -> matricula.confirmar(1))
+                .isThrownBy(() -> segunda.confirmar(ocupadas(matriculas)))
                 .satisfies(erro -> assertThat(erro.getMotivo()).isEqualTo(SEM_VAGAS));
-        assertThat(matricula.getStatus()).isEqualTo(StatusMatricula.PENDENTE);
+        assertThat(segunda.getStatus()).isEqualTo(StatusMatricula.PENDENTE);
 
-        assertThat(matricula.confirmar(0)).isTrue();
-        assertThat(matricula.getStatus()).isEqualTo(StatusMatricula.CONFIRMADA);
+        assertThat(primeira.cancelar()).isTrue();
+        assertThat(primeira.getStatus()).isEqualTo(StatusMatricula.CANCELADA);
+        assertThat(segunda.confirmar(ocupadas(matriculas))).isTrue();
+        assertThat(segunda.getStatus()).isEqualTo(StatusMatricula.CONFIRMADA);
     }
 
     @Test
@@ -77,5 +85,9 @@ class MatriculaTest {
 
     private void fecharTurma() {
         turma.atualizar(turma.getCodigo(), turma.getDisciplina(), turma.getCapacidade(), StatusTurma.FECHADA);
+    }
+
+    private static long ocupadas(List<Matricula> matriculas) {
+        return matriculas.stream().filter(matricula -> matricula.getStatus() == StatusMatricula.CONFIRMADA).count();
     }
 }

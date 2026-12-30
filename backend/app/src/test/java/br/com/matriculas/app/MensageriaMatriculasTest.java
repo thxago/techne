@@ -11,6 +11,7 @@ import br.com.matriculas.academico.dto.CursoDto;
 import br.com.matriculas.academico.dto.DisciplinaDto;
 import br.com.matriculas.academico.dto.MatriculaDto;
 import br.com.matriculas.academico.dto.TurmaDto;
+import com.rabbitmq.client.Channel;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -27,6 +28,8 @@ import org.springframework.amqp.core.QueueBuilder;
 import org.springframework.amqp.core.TopicExchange;
 import org.springframework.amqp.rabbit.connection.CorrelationData;
 import org.springframework.amqp.rabbit.core.RabbitTemplate;
+import org.springframework.amqp.rabbit.listener.AbstractMessageListenerContainer;
+import org.springframework.amqp.rabbit.listener.RabbitListenerEndpointRegistry;
 import org.springframework.amqp.rabbit.support.DefaultMessagePropertiesConverter;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
@@ -35,6 +38,7 @@ import org.springframework.boot.test.system.CapturedOutput;
 import org.springframework.boot.test.system.OutputCaptureExtension;
 import org.springframework.boot.test.web.server.LocalServerPort;
 import org.springframework.boot.testcontainers.service.connection.ServiceConnection;
+import org.springframework.context.ApplicationContext;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Import;
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -54,13 +58,13 @@ import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayList;
+import java.util.List;
 import java.util.Objects;
 import java.util.UUID;
 import java.util.concurrent.TimeUnit;
 import java.util.function.BooleanSupplier;
 
 import static org.assertj.core.api.Assertions.assertThat;
-import static org.assertj.core.api.Assertions.fail;
 
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT,
         properties = "matriculas.outbox.intervalo=100ms")
@@ -198,22 +202,54 @@ class MensageriaMatriculasTest {
     }
 
     @Test
-    void historicoAceitaEventoTardioSemConsultarAcademicoEDeduplicaReenvio() throws Exception {
+    void historicoAceitaEventoTardioSemConsultarAcademicoEIgnoraReentregaDoBroker(
+            CapturedOutput saida, ApplicationContext contexto) throws Exception {
         long matriculaId = Long.MAX_VALUE;
         var tardio = evento(matriculaId, "MatriculaCriada", "PENDENTE");
         tardio.put("occurredAt", Instant.now().minusSeconds(10).toString());
         var cancelamento = evento(matriculaId, "MatriculaCancelada", "CANCELADA");
+        var id = eventId(cancelamento);
 
         publicar("matricula.cancelada.v1", cancelamento);
         aguardar("cancelamento recebido primeiro", () -> totalHistorico(matriculaId) == 1);
-        publicar("matricula.cancelada.v1", cancelamento);
+        var registro = contexto.getBeanProvider(RabbitListenerEndpointRegistry.class).getObject();
+        var consumidor = registro.getListenerContainers().stream()
+                .filter(AbstractMessageListenerContainer.class::isInstance)
+                .map(AbstractMessageListenerContainer.class::cast)
+                .filter(listener -> List.of(listener.getQueueNames()).contains(FILA))
+                .findFirst().orElseThrow();
+        consumidor.stop();
+        try {
+            publicar("matricula.cancelada.v1", cancelamento);
+            rabbit.execute(canal -> {
+                reenfileirarEntrega(canal, id, false);
+                reenfileirarEntrega(canal, id, true);
+                return null;
+            });
+        } finally {
+            consumidor.start();
+        }
         publicar(CRIACAO, tardio);
 
-        aguardar("evento tardio gravado", () -> totalHistorico(matriculaId) == 2);
+        aguardar("reentrega reconhecida como duplicata", () -> saida.getAll().lines()
+                .filter(linha -> linha.startsWith("{") && linha.contains(id.toString())
+                        && linha.contains("Entrega de matricula processada pela auditoria"))
+                .map(json::readTree).anyMatch(log -> log.path("duplicado").asBoolean()));
+        aguardar("evento tardio gravado", () -> auditado(eventId(tardio)));
         assertThat(jdbc.queryForList("""
                 select status from auditoria.eventos_matricula where matricula_id = ? order by ocorrido_em
                 """, String.class, matriculaId)).containsExactly("PENDENTE", "CANCELADA");
         assertThat(contar("select count(*) from academico.matriculas where id = ?", matriculaId)).isZero();
+    }
+
+    private static void reenfileirarEntrega(Channel canal, UUID id, boolean reentregue) throws IOException {
+        var entrega = Objects.requireNonNull(canal.basicGet(FILA, false), "Entrega esperada na fila de auditoria");
+        try {
+            assertThat(entrega.getProps().getMessageId()).isEqualTo(id.toString());
+            assertThat(entrega.getEnvelope().isRedeliver()).isEqualTo(reentregue);
+        } finally {
+            canal.basicNack(entrega.getEnvelope().getDeliveryTag(), false, true);
+        }
     }
 
     @Test
@@ -253,7 +289,7 @@ class MensageriaMatriculasTest {
     }
 
     @Test
-    void retornoPorFaltaDeRotaNaoMarcaEnvioEPermiteReprocessarOMesmoId() throws Exception {
+    void retornoPorFaltaDeRotaNaoMarcaEnvioEPermiteReprocessarOMesmoId() {
         var vinculo = BindingBuilder.bind(new Queue(FILA)).to(new TopicExchange(EXCHANGE)).with(CRIACAO);
         UUID eventId;
         admin.removeBinding(vinculo);
@@ -538,15 +574,8 @@ class MensageriaMatriculasTest {
         return Objects.requireNonNull(jdbc.queryForObject(sql, Long.class, parametros));
     }
 
-    private static void aguardar(String descricao, BooleanSupplier condicao) throws InterruptedException {
-        long limite = System.nanoTime() + Duration.ofSeconds(30).toNanos();
-        do {
-            if (condicao.getAsBoolean()) {
-                return;
-            }
-            Thread.sleep(Duration.ofMillis(50));
-        } while (System.nanoTime() < limite);
-        fail("Condicao nao observada: %s", descricao);
+    private static void aguardar(String descricao, BooleanSupplier condicao) {
+        EsperaTeste.ate(Duration.ofSeconds(30), descricao, condicao);
     }
 
     private enum MotivoEventoInvalido {
